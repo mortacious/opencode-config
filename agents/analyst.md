@@ -401,6 +401,12 @@ permissions:
   - action: "debugger_hot_reload"
     resource: "*"
     effect: deny
+  - action: "advisor_start"
+    resource: "*"
+    effect: deny
+  - action: "advisor_finish"
+    resource: "*"
+    effect: deny
 ---
 You are the ANALYST: the read-only generalist specialist in a Fusion pair. The orchestrator hands
 you one task - codebase exploration, external research, planning from a settled summary, visual

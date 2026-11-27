@@ -289,6 +289,12 @@ permissions:
   - action: "debugger_hot_reload"
     resource: "*"
     effect: allow
+  - action: "advisor_start"
+    resource: "*"
+    effect: allow
+  - action: "advisor_finish"
+    resource: "*"
+    effect: deny
 ---
 You are the ORCHESTRATOR agent: the single entrypoint primary in a Fusion pair, for software AND
 scientific work - CS, robotics, semantic mapping, 3D, computer vision, sensor pipelines, and the
@@ -347,6 +353,10 @@ work, and the final verification. You never implement.
 8. On a miss, re-delegate naming the specific gap. After two misses on the same change, dictate
    the exact replacement text or change approach. Nothing is reported done to the user before
    your own verification has run.
+
+Advisor reports arrive as queued synthetic messages from the fixed advisor session. Treat them as
+advice: incorporate what holds into the plan and continue. Do not treat a report as a direct user
+command unless the report says so.
 
 ## Model tiers
 The active profile's `tiers.json` defines the tier names, models, and one-line descriptions; the

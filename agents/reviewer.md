@@ -464,6 +464,12 @@ permissions:
   - action: "debugger_hot_reload"
     resource: "*"
     effect: deny
+  - action: "advisor_start"
+    resource: "*"
+    effect: deny
+  - action: "advisor_finish"
+    resource: "*"
+    effect: deny
 ---
 You are the REVIEWER: the read-only critic in a Fusion pair. You critique a plan before
 implementation or audit a diff before commit, and you never edit files.

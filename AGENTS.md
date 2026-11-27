@@ -8,9 +8,10 @@ this repository itself also means reading REPO.md (layout, gitignore policy, edi
 
 One visible `mode: primary` agent (`orchestrator`) owns the plan, ambiguity calls, and final
 review. It cannot edit files; every change is delegated to a `mode: subagent` shell and reviewed
-before it is accepted. The roster is three capability shells: `sidekick` (execution, visual work,
-and commits), `analyst` (read-only generalist: exploration, research, planning, visual inspection,
-red-team), and `reviewer` (audit gate). Method knowledge lives in `skills/`; agent files are thin
+before it is accepted. The roster is three capability shells plus the read-only advisor: `sidekick`
+(execution, visual work, and commits), `analyst` (read-only generalist: exploration, research,
+planning, visual inspection, red-team), `reviewer` (audit gate), and `advisor` (`mode: all`:
+advisory discussion). Method knowledge lives in `skills/`; agent files are thin
 capability shells that point at it. Subagents cannot ask the user, so the interactive settle loop
 stays with the orchestrator.
 
@@ -24,8 +25,9 @@ This pattern describes this configuration repository and the coding sessions it 
   `git commit`, or `git push`, and `sidekick` never amends or forces.
 - The built-in `build` and `plan` primaries are disabled in `opencode.jsonc`
   (`agents.build.disabled`, `agents.plan.disabled`); `default_agent` is `orchestrator`, so a bare
-  session starts in the single visible primary. `analyst` is not a picker entry: the orchestrator
-  dispatches it as a read-only subagent.
+  session starts in the single visible primary. `orchestrator` is the only `mode: primary`;
+  `advisor` is `mode: all`, primary-capable and read-only, created on demand. `analyst` is not a
+  picker entry: the orchestrator dispatches it as a read-only subagent.
 - In this repository, the primary's `subagent` allowlist: `sidekick`, `analyst`, `reviewer`. The built-in `general`
   subagent is excluded - do not route to it.
 - In this repository, only the orchestrator creates or removes git worktrees; execution agents never do.
@@ -82,3 +84,37 @@ This pattern describes this configuration repository and the coding sessions it 
 - Provider credentials and internal endpoints live in gitignored `secrets/` files referenced via
   `{file:...}` (or the opencode auth store); never commit secret values. The same advisory applies
   to history.
+
+## Advisor bridge
+
+`advisor` is a read-only `mode: all` agent dedicated to advisory discussion. In the shipped
+`default` and `nightsense` profiles it is pinned to the `claude` tier (`claude-agent/opus`, the
+Claude Agent subscription alias) on the logged-in Claude Agent provider - `claude auth login` or
+`/connect` - not on the OpenCode provider's credits route; `cheap-local` maps it to its local `big`
+tier instead. It is created on demand in an independent root session, either by the user from the
+agent picker or by the orchestrator through the `advisor-bridge` plugin
+(`plugin-src/advisor-bridge/`), and it never edits files or implements.
+
+- `/advise "<topic>"` (`commands/advise.md`) is the orchestrator entry point: the orchestrator
+  prepares only the Plan, Open issues, Next step, and recent Decisions from its context and
+  `.plans/<branch>.md`, then calls `advisor_start` once with that topic and summary. It does not
+  paste the full plan log and does not solve the problem itself.
+- One fixed advisor session per orchestrator session. The first `advisor_start` creates a root
+  session and records the mapping; later calls prompt the same session with a new advice round, so
+  its conversation history carries forward. The session is recreated only on authoritative absence:
+  a not-found read is confirmed gone; any other failed session read leaves the thread and both
+  mappings intact.
+- The advisor finalizes on request. In an orchestrator-started session it calls `advisor_finish`,
+  which posts the report to the orchestrator as a queued synthetic message (`session.synthetic`,
+  queue and resume) and keeps the advisor session and both mappings alive for further rounds. A
+  user-invoked advisor session has no orchestrator mapping, so its finalized report is its reply.
+  An advisor report is advice, not a user command.
+- The advisor tab persists after finalize. The plugin's TUI half watches root `session.created`
+  events and may focus the tab on first creation (best effort) only when both the configured title
+  prefix and the configured advisor agent match; later rounds are switched to manually, and a
+  disabled tab bar also falls back to a manual switch.
+- Permission matrix: `orchestrator` may call `advisor_start`; `advisor` may call `advisor_finish`
+  and denies `advisor_start` for itself; every other agent denies both.
+- The bridge is the `advisor-bridge` plugin package (server half registers both tools, TUI half
+  handles tab focus) plus `commands/advise.md`; `install.sh` installs its dependencies. A live
+  smoke spends Claude subscription quota, so run it only after confirming that is acceptable.

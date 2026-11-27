@@ -39,6 +39,7 @@ Personal opencode configuration. Managed as a public git repo for deployment acr
 13. The local plugin package `plugin-src/fusion-channel` provides the steer/report channel (`/steer` command, `steer` tool, durable inbox log). It has no external dependencies; `./install.sh` installs it like the others.
 14. The local plugin package `plugin-src/subagent-cap` caps concurrent subagent spawns per profile (unlimited by default). Its dependencies are installed by `./install.sh`.
 15. The local plugin package `plugin-src/kernel` adds the `kernel` and `kernel_export` tools (one persistent Python kernel per session, plus nbformat 4.5 export); the `debugger` MCP server (`@debugmcp/mcp-debugger@0.26.0`) is configured in `opencode.jsonc`. Both are covered in "Kernel and debugger" below, and `scripts/check-runtime.sh` reports whether their Python prerequisites are present.
+16. The local plugin package `plugin-src/advisor-bridge` registers `advisor_start`/`advisor_finish` for a fixed per-orchestrator advisor session and focuses its tab on first creation when the new session's title prefix and agent match the configured ones; `commands/advise.md` provides `/advise`. Its dependencies are installed by `./install.sh`, and it is registered in `opencode.jsonc` as an options object (`agent` and `titlePrefix`).
 
 ## Kernel and debugger
 
@@ -111,9 +112,37 @@ tool for inspecting, reading, editing, running, cleaning, and LSP-checking noteb
 kernel is session-scoped and does not require a notebook file to exist. `kernel_export` writes a
 standard nbformat notebook that such a tool, or Jupyter itself, can then open and edit.
 
+## Advisor bridge
+
+`advisor` is a read-only `mode: all` agent for advisory discussion, pinned in the shipped `default`
+and `nightsense` profiles to the `claude` tier (`claude-agent/opus`, the Claude Agent subscription
+alias); `cheap-local` maps it to its local `big` tier. On the claude tier it runs on the logged-in
+Claude Agent provider (`claude auth login` or `/connect`), not on OpenCode provider credits;
+without that provider no model resolves. The bridge is the `plugin-src/advisor-bridge` plugin plus
+`commands/advise.md`.
+
+- `/advise "<topic>"` (agent `orchestrator`) sends only the plan essentials: Plan, Open issues,
+  Next step, and recent Decisions. It calls `advisor_start` once, which creates a fixed advisor
+  session for the orchestrator session (a root session without `parentID`) and prompts it.
+- Later `/advise` rounds prompt the same advisor session, so earlier advice and context carry
+  forward; the session is recreated only on authoritative absence (a not-found read is confirmed
+  gone; any other failed session read leaves the thread and both mappings intact). The advisor
+  never edits files or delegates.
+- The advisor finalizes on request. In an orchestrator-started session it calls `advisor_finish`,
+  which posts its report to the orchestrator as a queued synthetic message and keeps the advisor
+  session alive. A user-invoked advisor has no orchestrator mapping, so its finalized report is its
+  reply. The orchestrator treats the report as advice, not as a user command.
+- The advisor tab persists after finalize. The TUI half may auto-focus it on first creation (best
+  effort) only when the new root session's title starts with the configured title prefix and its
+  agent is the configured advisor agent; later rounds and a disabled tab bar fall back to a manual
+  switch.
+- Permissions: `orchestrator` may call `advisor_start`; only `advisor` may call `advisor_finish`
+  (and it denies `advisor_start` for itself); every other agent denies both.
+- A live smoke spends Claude subscription quota; run it only after confirming that is acceptable.
+
 ## What lives where
 
-See `REPO.md` for the authoritative layout map and `AGENTS.md` for the Fusion delegation pattern that governs how the agents (`orchestrator` as the single entrypoint, then `sidekick` for execution and commits, `analyst` for read-only exploration/research/planning/visual inspection/red-team, and `reviewer` for the audit gate) divide planning from execution.
+See `REPO.md` for the authoritative layout map and `AGENTS.md` for the Fusion delegation pattern that governs how the agents (`orchestrator` as the single entrypoint, then `sidekick` for execution and commits, `analyst` for read-only exploration/research/planning/visual inspection/red-team, `reviewer` for the audit gate, and the read-only `advisor` for advisory discussion) divide planning from execution.
 
 ## Profiles
 

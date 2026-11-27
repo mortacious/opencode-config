@@ -15,12 +15,17 @@
     "vision": {
       "model": "openrouter/z-ai/glm-5.3-flash#max",
       "description": "image, screenshot, diagram, and visual PDF inspection; requires a vision-capable model"
+    },
+    "claude": {
+      "model": "claude-agent/opus",
+      "description": "frontier advisory discussion; user-invoked or orchestrator-created; expensive; no implementation"
     }
   },
   "agents": {
     "orchestrator": "big",
     "sidekick": "medium",
     "analyst": "medium",
+    "advisor": "claude",
     "reviewer": "medium",
     "title": "small",
     "compaction": "small"

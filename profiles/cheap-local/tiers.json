@@ -21,6 +21,7 @@
     "orchestrator": "big",
     "sidekick": "medium",
     "analyst": "medium",
+    "advisor": "big",
     "reviewer": "medium",
     "title": "small",
     "compaction": "small"

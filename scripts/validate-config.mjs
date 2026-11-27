@@ -60,6 +60,8 @@ const CANONICAL_ACTIONS = new Set([
   'kernel_export',
   'steer',
   'report',
+  'advisor_start',
+  'advisor_inform',
   '*',
 ]);
 
@@ -451,8 +453,13 @@ function permissionSources() {
 
 // Provider ids declared by the config. opencode v2 renamed the block to
 // "providers"; accept the singular spelling too so both layouts are checked.
+// Auth-only providers resolve from opencode's auth store rather than a
+// config block, so they have no `providers` entry here but are still real
+// pin targets for the static checks.
+const AUTH_ONLY_PROVIDERS = new Set(['claude-agent']);
+
 function providerIds(cfg) {
-  const ids = new Set();
+  const ids = new Set(AUTH_ONLY_PROVIDERS);
   if (!cfg || typeof cfg !== 'object') return ids;
   for (const key of ['provider', 'providers']) {
     const block = cfg[key];
@@ -598,8 +605,12 @@ check('agent frontmatter: description + mode only (plus permissions)', () => {
     }
     if (!keySet.has('mode')) {
       bad.push(`${name}: missing mode`);
-    } else if (fm.values.mode !== 'primary' && fm.values.mode !== 'subagent') {
-      bad.push(`${name}: mode "${String(fm.values.mode)}" is not primary|subagent`);
+    } else if (
+      fm.values.mode !== 'primary' &&
+      fm.values.mode !== 'subagent' &&
+      fm.values.mode !== 'all'
+    ) {
+      bad.push(`${name}: mode "${String(fm.values.mode)}" is not primary|subagent|all`);
     }
     for (const key of fm.keys) {
       if (AGENT_FRONTMATTER_KEYS.has(key)) continue;
@@ -1237,7 +1248,7 @@ check('profile tiers.json validates, providers/variants resolve, and overlays ma
   );
 });
 
-check('default_agent resolves to agents/<name>.md and exactly one agent is primary', () => {
+check('default_agent resolves to agents/<name>.md; exactly one mode:primary agent (mode:all agents are primary-capable but not counted)', () => {
   const cfg = loadBaseConfig().config;
   const bad = [];
   const defaultAgent = cfg ? cfg.default_agent : undefined;
@@ -1263,9 +1274,14 @@ check('default_agent resolves to agents/<name>.md and exactly one agent is prima
   }
   if (primaries.length !== 1) {
     const list = primaries.length === 0 ? '' : ` (${primaries.sort().join(', ')})`;
-    bad.push(`${primaries.length} agents/*.md files declare mode: primary${list}`);
+    bad.push(
+      `${primaries.length} agents/*.md files declare mode: primary; exactly one mode:primary agent is required (mode:all agents are primary-capable but not counted)${list}`,
+    );
   }
-  return summarize(bad, `default_agent "${String(defaultAgent)}" and one primary agent agree`);
+  return summarize(
+    bad,
+    `default_agent "${String(defaultAgent)}" resolves; exactly one mode:primary agent; mode:all agents are primary-capable but not counted`,
+  );
 });
 
 // ---------------------------------------------------------------------------

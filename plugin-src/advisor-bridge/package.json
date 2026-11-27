@@ -1,0 +1,13 @@
+{
+  "name": "advisor-bridge",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./tui": "./tui.tsx"
+  },
+  "dependencies": {
+    "@opencode/plugin": "^2.0.18"
+  }
+}

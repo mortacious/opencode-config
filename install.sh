@@ -229,6 +229,19 @@ else
   echo "OK: fusion-channel plugin deps installed."
 fi
 
+# --- advisor-bridge plugin package (plugin-src/advisor-bridge) ---
+# Registered in opencode.jsonc "plugins" as an object entry with options:
+# { "package": "./plugin-src/advisor-bridge", options: { "agent": "advisor",
+# "titlePrefix": "Advisor: " } }. It is a local plugin package with its own
+# dependency (@opencode/plugin), resolved from its own node_modules - so it
+# needs its own install step here.
+echo "Installing advisor-bridge plugin deps (plugin-src/advisor-bridge)..."
+if ! ( cd "$CONFIG_DIR/plugin-src/advisor-bridge" && npm install --no-audit --no-fund ); then
+  echo "WARNING: failed to install advisor-bridge plugin deps; the plugin will not load." >&2
+else
+  echo "OK: advisor-bridge plugin deps installed."
+fi
+
 # --- profile-switcher plugin package (plugin-src/profile-switcher) ---
 # Registered in opencode.jsonc "plugins" as the plain string
 # "./plugin-src/profile-switcher". It is a local plugin package with its own

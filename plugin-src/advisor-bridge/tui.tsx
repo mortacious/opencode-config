@@ -7,7 +7,7 @@
 // opens and focuses its tab via ui.tabs.focus().
 //
 // Later advise rounds reuse the same session, so no further focus happens
-// here: the advisor tab persists after finalize and is switched to manually.
+// here: the advisor tab persists after an update and is switched to manually.
 // Every failure is caught and logged; when focus returns false (tabs
 // disabled) the user switches manually.
 //

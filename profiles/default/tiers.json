@@ -16,16 +16,16 @@
       "model": "opencode-go/glm-5.3-flash",
       "description": "image, screenshot, diagram, and visual PDF inspection; requires a vision-capable model"
     },
-    "claude": {
+    "advisor": {
       "model": "claude-agent/opus",
-      "description": "frontier advisory discussion; user-invoked or orchestrator-created; expensive; no implementation"
+      "description": "advisory discussion; model chosen per profile; read-only; user-invoked or orchestrator-created; may be expensive"
     }
   },
   "agents": {
     "orchestrator": "big",
     "sidekick": "medium",
     "analyst": "medium",
-    "advisor": "claude",
+    "advisor": "advisor",
     "reviewer": "medium",
     "title": "small",
     "compaction": "small"

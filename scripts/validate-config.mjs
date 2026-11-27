@@ -61,7 +61,7 @@ const CANONICAL_ACTIONS = new Set([
   'steer',
   'report',
   'advisor_start',
-  'advisor_finish',
+  'advisor_inform',
   '*',
 ]);
 

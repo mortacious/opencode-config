@@ -39,7 +39,7 @@ Personal opencode configuration. Managed as a public git repo for deployment acr
 13. The local plugin package `plugin-src/fusion-channel` provides the steer/report channel (`/steer` command, `steer` tool, durable inbox log). It has no external dependencies; `./install.sh` installs it like the others.
 14. The local plugin package `plugin-src/subagent-cap` caps concurrent subagent spawns per profile (unlimited by default). Its dependencies are installed by `./install.sh`.
 15. The local plugin package `plugin-src/kernel` adds the `kernel` and `kernel_export` tools (one persistent Python kernel per session, plus nbformat 4.5 export); the `debugger` MCP server (`@debugmcp/mcp-debugger@0.26.0`) is configured in `opencode.jsonc`. Both are covered in "Kernel and debugger" below, and `scripts/check-runtime.sh` reports whether their Python prerequisites are present.
-16. The local plugin package `plugin-src/advisor-bridge` registers `advisor_start`/`advisor_finish` for a fixed per-orchestrator advisor session and focuses its tab on first creation when the new session's title prefix and agent match the configured ones; `commands/advise.md` provides `/advise`. Its dependencies are installed by `./install.sh`, and it is registered in `opencode.jsonc` as an options object (`agent` and `titlePrefix`).
+16. The local plugin package `plugin-src/advisor-bridge` registers `advisor_start`/`advisor_inform` for a permanent per-orchestrator advisor session and focuses its tab on first creation when the new session's title prefix and agent match the configured ones; `commands/advise.md` provides `/advise`. Its dependencies are installed by `./install.sh`, and it is registered in `opencode.jsonc` as an options object (`agent` and `titlePrefix`).
 
 ## Kernel and debugger
 
@@ -114,29 +114,34 @@ standard nbformat notebook that such a tool, or Jupyter itself, can then open an
 
 ## Advisor bridge
 
-`advisor` is a read-only `mode: all` agent for advisory discussion, pinned in the shipped `default`
-and `nightsense` profiles to the `claude` tier (`claude-agent/opus`, the Claude Agent subscription
-alias); `cheap-local` maps it to its local `big` tier. On the claude tier it runs on the logged-in
-Claude Agent provider (`claude auth login` or `/connect`), not on OpenCode provider credits;
-without that provider no model resolves. The bridge is the `plugin-src/advisor-bridge` plugin plus
-`commands/advise.md`.
+`advisor` is a read-only `mode: all` agent for advisory discussion. The generic `advisor` tier is
+optional: a profile that defines it chooses its model and maps the agent to it. The shipped
+`default` and `nightsense` profiles use `claude-agent/opus` (the Claude Agent subscription alias),
+so there the advisor runs on the logged-in Claude Agent provider (`claude auth login` or
+`/connect`), not on OpenCode provider credits, and without that provider no model resolves.
+`cheap-local` leaves the tier unset, so `/advise` refuses and reports that the advisor is not
+configured for that profile. Any profile that defines the tier can choose any provider and model
+for it. The bridge is the `plugin-src/advisor-bridge` plugin plus `commands/advise.md`.
 
 - `/advise "<topic>"` (agent `orchestrator`) sends only the plan essentials: Plan, Open issues,
-  Next step, and recent Decisions. It calls `advisor_start` once, which creates a fixed advisor
-  session for the orchestrator session (a root session without `parentID`) and prompts it.
+  Next step, and recent Decisions. It calls `advisor_start` once, which creates or continues the
+  orchestrator's optional permanent advisor session (a root session without `parentID`) and prompts
+  it.
 - Later `/advise` rounds prompt the same advisor session, so earlier advice and context carry
   forward; the session is recreated only on authoritative absence (a not-found read is confirmed
   gone; any other failed session read leaves the thread and both mappings intact). The advisor
   never edits files or delegates.
-- The advisor finalizes on request. In an orchestrator-started session it calls `advisor_finish`,
-  which posts its report to the orchestrator as a queued synthetic message and keeps the advisor
-  session alive. A user-invoked advisor has no orchestrator mapping, so its finalized report is its
-  reply. The orchestrator treats the report as advice, not as a user command.
-- The advisor tab persists after finalize. The TUI half may auto-focus it on first creation (best
+- The advisor informs on request. In an orchestrator-started session it calls `advisor_inform`,
+  which posts its update to the orchestrator as a queued synthetic message and keeps the advisor
+  session alive; the advisor may keep discussing and inform again at any point. A user-invoked
+  advisor has no orchestrator mapping, so its report is its reply. The orchestrator treats the
+  update as advice, not as a user command. Each orchestrator session has one optional permanent
+  advisor.
+- The advisor tab persists after an update. The TUI half may auto-focus it on first creation (best
   effort) only when the new root session's title starts with the configured title prefix and its
   agent is the configured advisor agent; later rounds and a disabled tab bar fall back to a manual
   switch.
-- Permissions: `orchestrator` may call `advisor_start`; only `advisor` may call `advisor_finish`
+- Permissions: `orchestrator` may call `advisor_start`; only `advisor` may call `advisor_inform`
   (and it denies `advisor_start` for itself); every other agent denies both.
 - A live smoke spends Claude subscription quota; run it only after confirming that is acceptable.
 
@@ -146,7 +151,7 @@ See `REPO.md` for the authoritative layout map and `AGENTS.md` for the Fusion de
 
 ## Profiles
 
-A home-grown profile system lets you launch opencode under different model/config overlays. Each profile authors `profiles/<name>/tiers.json`, which defines the tier names, their models, one-line descriptions, and a default tier per agent; a profile may define different or additional tiers. `scripts/tiers-sync.mjs` expands it into a GENERATED `profiles/<name>/opencode.jsonc`. An empty tier model marks that tier unavailable in the profile rather than invalid: `cheap-local` ships its vision tier unset because its local model has no vision support, and only an unmapped tier may be empty. The shipped profiles map the hidden `compaction` agent to the `small` tier, so a non-default profile compacts on its small tier; the base `opencode.jsonc` leaves it unset, so the `default` profile - which mirrors the base pins - and an unconfigured profile compact with the session model. The bootstrap tier table resolves the profile per session directory (launched `OPENCODE_CONFIG` overlay, then `OC_PROFILE`, then that directory's `location` record in `.active-profile`, then the last global record, then `default`), renders an unavailable tier as `unavailable`, and tells the primary not to route work that needs that modality to any model and to tell the user it is unavailable. The `profile-switcher` plugin applies the resolved profile's model subset at runtime, so no launcher is needed. Edit `tiers.json`, never the generated overlay: a hand-edited `tiers.json` is synced on the next `./install.sh` (which runs `scripts/tiers-sync.mjs --all`), `opencode-profile add`, profile switch, or plain `opencode` launch (the profile-switcher plugin regenerates the resolved profile's overlay at setup; an `OPENCODE_CONFIG` launch skips that because its overlay is already merged). Profiles travel with the repo via `git pull`.
+A home-grown profile system lets you launch opencode under different model/config overlays. Each profile authors `profiles/<name>/tiers.json`, which defines the tier names, their models, one-line descriptions, and a default tier per agent; a profile may define different or additional tiers. `scripts/tiers-sync.mjs` expands it into a GENERATED `profiles/<name>/opencode.jsonc`. An empty tier model marks that tier unavailable in the profile rather than invalid: `cheap-local` ships its vision tier unset because its local model has no vision support, and only an unmapped tier may be empty. The optional `advisor` tier is a per-profile exception: `default`/`nightsense` use `claude-agent/opus`, `cheap-local` leaves it unset (no tier, no `agents.advisor` mapping) so `/advise` reports the advisor as not configured there, and a profile with no `tiers.json` uses the base `opencode.jsonc` `agents.advisor.model` pin. The shipped profiles map the hidden `compaction` agent to the `small` tier, so a non-default profile compacts on its small tier; the base `opencode.jsonc` leaves it unset, so the `default` profile - which mirrors the base pins - and an unconfigured profile compact with the session model. The bootstrap tier table resolves the profile per session directory (launched `OPENCODE_CONFIG` overlay, then `OC_PROFILE`, then that directory's `location` record in `.active-profile`, then the last global record, then `default`), renders an unavailable tier as `unavailable`, and tells the primary not to route work that needs that modality to any model and to tell the user it is unavailable. The `profile-switcher` plugin applies the resolved profile's model subset at runtime, so no launcher is needed. Edit `tiers.json`, never the generated overlay: a hand-edited `tiers.json` is synced on the next `./install.sh` (which runs `scripts/tiers-sync.mjs --all`), `opencode-profile add`, profile switch, or plain `opencode` launch (the profile-switcher plugin regenerates the resolved profile's overlay at setup; an `OPENCODE_CONFIG` launch skips that because its overlay is already merged). Profiles travel with the repo via `git pull`.
 
 ### Install
 
@@ -156,7 +161,7 @@ A home-grown profile system lets you launch opencode under different model/confi
 
 Plain `opencode` applies the active profile for the current directory - the `profile-switcher` plugin resolves it at startup. For a one-off launch under another profile (not persisted):
 ```
-OC_PROFILE=cheap-local opencode   # cheap-local tier models: every agent on the Thor flash id
+OC_PROFILE=cheap-local opencode   # cheap-local tier models: every agent except the advisor (no advisor tier; /advise refuses)
 OC_PROFILE=default opencode       # deepseek-v4.1-flash tiers, vision on glm-5.3-flash
 opencode                          # uses .active-profile or 'default'
 ```

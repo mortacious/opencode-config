@@ -3,8 +3,8 @@
 // Registers two direct (non-Code-Mode) tools:
 //  - advisor_start: the orchestrator starts or continues its fixed advisor
 //    session (one root session per orchestrator, history preserved).
-//  - advisor_finish: the advisor sends its final report back to the
-//    orchestrator without ending the fixed thread.
+//  - advisor_inform: the advisor informs the orchestrator at any point
+//    without ending the fixed thread.
 //
 // The TUI half lives in tui.tsx (Step 03). Everything here is ASCII only.
 
@@ -55,7 +55,7 @@ export default Plugin.define({
     try {
       const registration = await ctx.tool.transform((editor) => {
         editor.add(bridge.tools.advisor_start);
-        editor.add(bridge.tools.advisor_finish);
+        editor.add(bridge.tools.advisor_inform);
       });
       if (registration) registrations.push(registration);
     } catch (err) {

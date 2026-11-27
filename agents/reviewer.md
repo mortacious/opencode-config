@@ -467,7 +467,7 @@ permissions:
   - action: "advisor_start"
     resource: "*"
     effect: deny
-  - action: "advisor_finish"
+  - action: "advisor_inform"
     resource: "*"
     effect: deny
 ---

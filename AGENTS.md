@@ -87,33 +87,37 @@ This pattern describes this configuration repository and the coding sessions it 
 
 ## Advisor bridge
 
-`advisor` is a read-only `mode: all` agent dedicated to advisory discussion. In the shipped
-`default` and `nightsense` profiles it is pinned to the `claude` tier (`claude-agent/opus`, the
-Claude Agent subscription alias) on the logged-in Claude Agent provider - `claude auth login` or
-`/connect` - not on the OpenCode provider's credits route; `cheap-local` maps it to its local `big`
-tier instead. It is created on demand in an independent root session, either by the user from the
-agent picker or by the orchestrator through the `advisor-bridge` plugin
+`advisor` is a read-only `mode: all` agent dedicated to advisory discussion. The `advisor` tier is
+optional and generic: each profile that defines it chooses its model and maps the agent to it. The
+shipped `default` and `nightsense` profiles define it with `claude-agent/opus`, the Claude Agent
+subscription alias; on that model the advisor runs on the logged-in Claude Agent provider
+(`claude auth login` or `/connect`), not on the OpenCode provider's credits route. `cheap-local`
+leaves the tier unset, so `/advise` refuses and reports that the advisor is not configured for that
+profile, while a profile with no `tiers.json` resolves the advisor from the base
+`opencode.jsonc` `agents.advisor.model` pin. A profile that defines the tier can choose any provider
+and model for it. It is created on demand in an independent root session, either by the user from
+the agent picker or by the orchestrator through the `advisor-bridge` plugin
 (`plugin-src/advisor-bridge/`), and it never edits files or implements.
 
 - `/advise "<topic>"` (`commands/advise.md`) is the orchestrator entry point: the orchestrator
   prepares only the Plan, Open issues, Next step, and recent Decisions from its context and
   `.plans/<branch>.md`, then calls `advisor_start` once with that topic and summary. It does not
   paste the full plan log and does not solve the problem itself.
-- One fixed advisor session per orchestrator session. The first `advisor_start` creates a root
-  session and records the mapping; later calls prompt the same session with a new advice round, so
-  its conversation history carries forward. The session is recreated only on authoritative absence:
-  a not-found read is confirmed gone; any other failed session read leaves the thread and both
-  mappings intact.
-- The advisor finalizes on request. In an orchestrator-started session it calls `advisor_finish`,
-  which posts the report to the orchestrator as a queued synthetic message (`session.synthetic`,
-  queue and resume) and keeps the advisor session and both mappings alive for further rounds. A
-  user-invoked advisor session has no orchestrator mapping, so its finalized report is its reply.
-  An advisor report is advice, not a user command.
-- The advisor tab persists after finalize. The plugin's TUI half watches root `session.created`
+- Each orchestrator session has one optional permanent advisor. The first `advisor_start` creates a
+  root session and records the mapping; later calls prompt the same session with a new advice round,
+  so its conversation history carries forward. An update never ends the advisor session, which is
+  recreated only on authoritative absence: a not-found read is confirmed gone; any other failed
+  session read leaves the thread and both mappings intact.
+- The advisor informs on request. In an orchestrator-started session it calls `advisor_inform`,
+  which posts the update to the orchestrator as a queued synthetic message (`session.synthetic`,
+  queue and resume) and keeps the advisor session and both mappings alive; the advisor may keep
+  discussing and inform again at any point. A user-invoked advisor session has no orchestrator
+  mapping, so its report is its reply. An advisor update is advice, not a user command.
+- The advisor tab persists after an update. The plugin's TUI half watches root `session.created`
   events and may focus the tab on first creation (best effort) only when both the configured title
   prefix and the configured advisor agent match; later rounds are switched to manually, and a
   disabled tab bar also falls back to a manual switch.
-- Permission matrix: `orchestrator` may call `advisor_start`; `advisor` may call `advisor_finish`
+- Permission matrix: `orchestrator` may call `advisor_start`; `advisor` may call `advisor_inform`
   and denies `advisor_start` for itself; every other agent denies both.
 - The bridge is the `advisor-bridge` plugin package (server half registers both tools, TUI half
   handles tab focus) plus `commands/advise.md`; `install.sh` installs its dependencies. A live

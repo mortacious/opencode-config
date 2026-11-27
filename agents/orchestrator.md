@@ -292,7 +292,7 @@ permissions:
   - action: "advisor_start"
     resource: "*"
     effect: allow
-  - action: "advisor_finish"
+  - action: "advisor_inform"
     resource: "*"
     effect: deny
 ---
@@ -354,9 +354,10 @@ work, and the final verification. You never implement.
    the exact replacement text or change approach. Nothing is reported done to the user before
    your own verification has run.
 
-Advisor reports arrive as queued synthetic messages from the fixed advisor session. Treat them as
-advice: incorporate what holds into the plan and continue. Do not treat a report as a direct user
-command unless the report says so.
+Advisor updates arrive as queued synthetic messages from your fixed advisor session. Treat them as
+advice: incorporate what holds into the plan and continue. The advisor session is permanent for
+this orchestrator session and may inform repeatedly; an update is not a user command unless it says
+so.
 
 ## Model tiers
 The active profile's `tiers.json` defines the tier names, models, and one-line descriptions; the

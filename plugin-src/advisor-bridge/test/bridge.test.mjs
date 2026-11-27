@@ -123,7 +123,7 @@ function makeHarness({
 test("exposes the exact direct tool names and strict input schemas", () => {
   const h = makeHarness();
   assert.deepEqual(Object.keys(h.bridge.tools).sort(), [
-    "advisor_finish",
+    "advisor_inform",
     "advisor_start",
   ]);
   for (const tool of Object.values(h.bridge.tools)) {
@@ -135,7 +135,18 @@ test("exposes the exact direct tool names and strict input schemas", () => {
     "topic",
     "summary",
   ]);
-  assert.deepEqual(h.bridge.tools.advisor_finish.input.required, ["report"]);
+  assert.equal(h.bridge.tools.advisor_inform.name, "advisor_inform");
+  assert.deepEqual(h.bridge.tools.advisor_inform.input, {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      report: {
+        type: "string",
+        description: "The advisor's update for the orchestrating session.",
+      },
+    },
+    required: ["report"],
+  });
 });
 
 test("advisor_start creates one root session, maps both ways, and prompts", async () => {
@@ -162,7 +173,7 @@ test("advisor_start creates one root session, maps both ways, and prompts", asyn
   assert.match(h.calls.prompt[0].text, /Transport choice/);
   assert.match(h.calls.prompt[0].text, /Pick stdio or HTTP/);
   assert.match(h.calls.prompt[0].text, /advice round 1 in this fixed advisor session/);
-  assert.match(h.calls.prompt[0].text, /advisor_finish/);
+  assert.match(h.calls.prompt[0].text, /advisor_inform/);
 
   const forward = h.store.get("advisor.fixed.ses_orch");
   assert.equal(forward.advisorSessionID, "ses_advisor_1");
@@ -747,7 +758,7 @@ test("the server half defaults to the shared title prefix", async () => {
   assert.equal(result.metadata.title, "Advisor: Topic");
 });
 
-test("advisor_finish posts a queued synthetic report and keeps both mappings", async () => {
+test("advisor_inform posts a queued synthetic update and keeps both mappings", async () => {
   const h = makeHarness();
   await h.bridge.tools.advisor_start.execute(
     { topic: "Transport choice", summary: "Summary." },
@@ -758,7 +769,7 @@ test("advisor_finish posts a queued synthetic report and keeps both mappings", a
     h.store.get("advisor.session.ses_advisor_1"),
   );
 
-  const result = await h.bridge.tools.advisor_finish.execute(
+  const result = await h.bridge.tools.advisor_inform.execute(
     { report: "Use stdio; HTTP adds auth surface." },
     h.advisor,
   );
@@ -767,8 +778,8 @@ test("advisor_finish posts a queued synthetic report and keeps both mappings", a
   assert.equal(h.calls.synthetic.length, 1);
   assert.deepEqual(h.calls.synthetic[0], {
     sessionID: "ses_orch",
-    text: "Advisor report (Transport choice):\n\nUse stdio; HTTP adds auth surface.",
-    description: "Advisor report",
+    text: "Advisor update (Transport choice):\n\nUse stdio; HTTP adds auth surface.",
+    description: "Advisor update",
     delivery: "queue",
     resume: true,
   });
@@ -780,13 +791,13 @@ test("advisor_finish posts a queued synthetic report and keeps both mappings", a
   assert.equal(h.calls.forbidden.length, 0);
 });
 
-test("advisor_finish rejects the orchestrator caller and a missing mapping", async () => {
+test("advisor_inform rejects the orchestrator caller and a missing mapping", async () => {
   const h = makeHarness();
-  const orchestratorCall = await h.bridge.tools.advisor_finish.execute(
+  const orchestratorCall = await h.bridge.tools.advisor_inform.execute(
     { report: "Report" },
     h.orchestrator,
   );
-  const orphanCall = await h.bridge.tools.advisor_finish.execute(
+  const orphanCall = await h.bridge.tools.advisor_inform.execute(
     { report: "Report" },
     h.otherAdvisor,
   );
@@ -797,19 +808,19 @@ test("advisor_finish rejects the orchestrator caller and a missing mapping", asy
   assert.equal(h.calls.synthetic.length, 0);
 });
 
-test("advisor_finish can run repeatedly and a further advise round still uses the same session", async () => {
+test("advisor_inform can run repeatedly and a further advise round still uses the same session", async () => {
   const h = makeHarness();
   await h.bridge.tools.advisor_start.execute(
     { topic: "Topic", summary: "First summary." },
     h.orchestrator,
   );
   const createdAt = h.store.get("advisor.fixed.ses_orch").createdAt;
-  await h.bridge.tools.advisor_finish.execute({ report: "first" }, h.advisor);
+  await h.bridge.tools.advisor_inform.execute({ report: "first" }, h.advisor);
   await h.bridge.tools.advisor_start.execute(
     { topic: "Follow-up", summary: "Second summary." },
     h.orchestrator,
   );
-  const second = await h.bridge.tools.advisor_finish.execute(
+  const second = await h.bridge.tools.advisor_inform.execute(
     { report: "second" },
     h.advisor,
   );
@@ -822,8 +833,8 @@ test("advisor_finish can run repeatedly and a further advise round still uses th
   assert.equal(h.calls.synthetic.length, 2);
   assert.equal(h.calls.synthetic[0].sessionID, "ses_orch");
   assert.equal(h.calls.synthetic[1].sessionID, "ses_orch");
-  assert.match(h.calls.synthetic[0].text, /^Advisor report \(Topic\):/);
-  assert.match(h.calls.synthetic[1].text, /^Advisor report \(Follow-up\):/);
+  assert.match(h.calls.synthetic[0].text, /^Advisor update \(Topic\):/);
+  assert.match(h.calls.synthetic[1].text, /^Advisor update \(Follow-up\):/);
   assert.match(h.calls.synthetic[1].text, /second/);
   assert.equal(h.store.get("advisor.fixed.ses_orch").topic, "Follow-up");
   assert.equal(
@@ -833,6 +844,39 @@ test("advisor_finish can run repeatedly and a further advise round still uses th
   assert.equal(h.store.get("advisor.fixed.ses_orch").createdAt, createdAt);
   assert.ok(h.store.has("advisor.fixed.ses_orch"));
   assert.ok(h.store.has("advisor.session.ses_advisor_1"));
+  assert.equal(h.calls.forbidden.length, 0);
+});
+
+test("advisor_inform can be called repeatedly without ending the fixed session", async () => {
+  const h = makeHarness();
+  await h.bridge.tools.advisor_start.execute(
+    { topic: "Topic", summary: "Summary." },
+    h.orchestrator,
+  );
+  const forwardBefore = structuredClone(h.store.get("advisor.fixed.ses_orch"));
+  const reverseBefore = structuredClone(
+    h.store.get("advisor.session.ses_advisor_1"),
+  );
+  const first = await h.bridge.tools.advisor_inform.execute(
+    { report: "First update." },
+    h.advisor,
+  );
+  const second = await h.bridge.tools.advisor_inform.execute(
+    { report: "Second update." },
+    h.advisor,
+  );
+
+  assert.equal(first.metadata.ok, true);
+  assert.equal(second.metadata.ok, true);
+  assert.match(second.content, /remains available/);
+  assert.equal(h.calls.create.length, 1);
+  assert.equal(h.calls.synthetic.length, 2);
+  assert.ok(h.sessions.has("ses_advisor_1"));
+  assert.deepEqual(h.store.get("advisor.fixed.ses_orch"), forwardBefore);
+  assert.deepEqual(
+    h.store.get("advisor.session.ses_advisor_1"),
+    reverseBefore,
+  );
   assert.equal(h.calls.forbidden.length, 0);
 });
 
@@ -880,7 +924,7 @@ test("the package registers both tools and disposes them on unload", async () =>
     },
   };
   const dispose = await plugin.setup(ctx);
-  assert.deepEqual(added, ["advisor_start", "advisor_finish"]);
+  assert.deepEqual(added, ["advisor_start", "advisor_inform"]);
   await dispose();
   await dispose();
   assert.equal(disposed, 1);

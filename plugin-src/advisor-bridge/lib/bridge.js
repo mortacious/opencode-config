@@ -7,9 +7,9 @@
 // history carries forward across advice rounds. The session is never cleared,
 // compacted, deleted, or recreated while it still exists.
 //
-// advisor_finish (advisor -> orchestrator) posts the advisor's report as a
+// advisor_inform (advisor -> orchestrator) posts an advisor update as a
 // synthetic message to the orchestrating session. It keeps the advisor
-// session and both mappings intact, so repeated finish/advise rounds keep
+// session and both mappings intact, so repeated inform/advise rounds keep
 // using the same thread.
 //
 // Storage:
@@ -33,7 +33,7 @@ const START_INPUT_SCHEMA = {
     topic: {
       type: "string",
       description:
-        "Short name for the advice topic; used in the advisor session title and the report label.",
+        "Short name for the advice topic; used in the advisor session title and the update label.",
     },
     summary: {
       type: "string",
@@ -45,22 +45,22 @@ const START_INPUT_SCHEMA = {
 };
 
 const START_DESCRIPTION =
-  "Start or continue the fixed advisor session for this orchestrator session. The first call creates one root advisor session; later calls prompt the same session, so its conversation history carries across advice rounds. The advisor is read-only and asks clarifying questions; ask it to finalize when you want its report.";
+  "Start or continue the fixed advisor session for this orchestrator session. The first call creates one root advisor session; later calls prompt the same session, so its conversation history carries across advice rounds. The advisor is read-only and asks clarifying questions; it informs you at any point with advisor_inform, which does not end its session.";
 
-const FINISH_INPUT_SCHEMA = {
+const INFORM_INPUT_SCHEMA = {
   type: "object",
   additionalProperties: false,
   properties: {
     report: {
       type: "string",
-      description: "The advisor's final report for the orchestrating session.",
+      description: "The advisor's update for the orchestrating session.",
     },
   },
   required: ["report"],
 };
 
-const FINISH_DESCRIPTION =
-  "Advisor only: send the final report to the orchestrating session that started this fixed advisor session. Does not close the advisor session; both remain available for further advice rounds.";
+const INFORM_DESCRIPTION =
+  "Advisor only: inform the orchestrating session with an update. Does not end this advisor session; the fixed advisor remains available and may inform again at any point.";
 
 function capTitle(title) {
   const text = String(title == null ? "" : title);
@@ -90,7 +90,7 @@ function promptText({ topic, summary, first }) {
     "",
     "You are a separate root session and you are read-only: do not edit files or implement.",
     "Ask the user 1-2 focused clarifying questions before giving advice.",
-    "When the user asks you to finalize, call the advisor_finish tool with your report.",
+    "When the user asks you to inform or report to the orchestrator, call the advisor_inform tool with your update. Informing does not end this session; keep discussing and inform again whenever asked.",
   ].join("\n");
 }
 
@@ -259,7 +259,7 @@ export function createBridgeModule({ ctx, options, log = () => {} } = {}) {
           const advisorSessionID = mapping.advisorSessionID;
           const title = titleFor(existing, mapping);
           // The same advisor session keeps its title and history; only the
-          // topic is refreshed so the next report header names this round.
+          // topic is refreshed so the next update header names this round.
           try {
             await ctx.session.prompt({
               sessionID: advisorSessionID,
@@ -327,7 +327,7 @@ export function createBridgeModule({ ctx, options, log = () => {} } = {}) {
               " (new advice round in the same thread)." +
               (topicStored
                 ? ""
-                : " The round topic could not be stored; the next report header may name the previous topic."),
+                : " The round topic could not be stored; the next update header may name the previous topic."),
             { sessionID: advisorSessionID, title, reused: true },
           );
         }
@@ -449,7 +449,7 @@ export function createBridgeModule({ ctx, options, log = () => {} } = {}) {
             title +
             ") was created but its mappings could not be stored: " +
             String(err) +
-            ". Switch to it manually; advisor_finish will not find it.",
+            ". Switch to it manually; advisor_inform will not find it.",
           { sessionID: advisorSessionID, title },
         );
       }
@@ -500,24 +500,24 @@ export function createBridgeModule({ ctx, options, log = () => {} } = {}) {
     }
   }
 
-  async function advisorFinish(input, context) {
+  async function advisorInform(input, context) {
     try {
       const advisorSessionID = context && context.sessionID;
       if (!advisorSessionID) {
         return errorResult(
-          "advisor_finish: no calling session; the report was not sent.",
+          "advisor_inform: no calling session; the update was not sent.",
         );
       }
       if (!agent || context.agent !== agent) {
         return errorResult(
-          "advisor_finish: only the configured advisor agent can finalize; the report was not sent.",
+          "advisor_inform: only the configured advisor agent can inform; the update was not sent.",
         );
       }
       const report =
         input && typeof input.report === "string" ? input.report : "";
       if (!report.trim()) {
         return errorResult(
-          "advisor_finish: report is required; nothing was sent.",
+          "advisor_inform: report is required; nothing was sent.",
         );
       }
 
@@ -533,9 +533,9 @@ export function createBridgeModule({ ctx, options, log = () => {} } = {}) {
           error: String(err),
         });
         return errorResult(
-          "advisor_finish: could not read the advisor mapping: " +
+          "advisor_inform: could not read the advisor mapping: " +
             String(err) +
-            "; the report was not sent.",
+            "; the update was not sent.",
         );
       }
       if (
@@ -545,7 +545,7 @@ export function createBridgeModule({ ctx, options, log = () => {} } = {}) {
         !mapping.orchestratorSessionID
       ) {
         return errorResult(
-          "advisor_finish: this session has no orchestrator mapping (was it started with advisor_start?); the report was not sent.",
+          "advisor_inform: this session has no orchestrator mapping (was it started with advisor_start?); the update was not sent.",
         );
       }
 
@@ -553,25 +553,25 @@ export function createBridgeModule({ ctx, options, log = () => {} } = {}) {
         typeof mapping.topic === "string" && mapping.topic
           ? mapping.topic
           : "advisor";
-      const text = "Advisor report (" + topic + "):\n\n" + report.trim();
+      const text = "Advisor update (" + topic + "):\n\n" + report.trim();
       try {
         await ctx.session.synthetic({
           sessionID: mapping.orchestratorSessionID,
           text,
-          description: "Advisor report",
+          description: "Advisor update",
           delivery: "queue",
           resume: true,
         });
       } catch (err) {
         log({
           level: "warn",
-          msg: "advisor report delivery failed",
+          msg: "advisor update delivery failed",
           advisorSessionID,
           orchestratorSessionID: mapping.orchestratorSessionID,
           error: String(err),
         });
         return errorResult(
-          "advisor_finish: could not deliver the report to " +
+          "advisor_inform: could not deliver the update to " +
             mapping.orchestratorSessionID +
             ": " +
             String(err) +
@@ -581,26 +581,26 @@ export function createBridgeModule({ ctx, options, log = () => {} } = {}) {
       }
 
       // Both mappings and the advisor session stay untouched: the fixed
-      // thread can be advised again and finish again.
+      // thread can be advised again and inform again at any point.
       log({
         level: "info",
-        msg: "advisor report delivered",
+        msg: "advisor update delivered",
         advisorSessionID,
         orchestratorSessionID: mapping.orchestratorSessionID,
       });
       return successResult(
-        "Advisor report delivered to the orchestrator (" +
+        "Advisor update delivered to the orchestrator (" +
           mapping.orchestratorSessionID +
-          "). The advisor session remains available for more advice rounds.",
+          "). The advisor session remains available and may inform again at any point.",
         { orchestratorSessionID: mapping.orchestratorSessionID },
       );
     } catch (err) {
       log({
         level: "error",
-        msg: "advisor_finish failed",
+        msg: "advisor_inform failed",
         error: String(err && err.stack ? err.stack : err),
       });
-      return errorResult("advisor_finish: failed: " + String(err));
+      return errorResult("advisor_inform: failed: " + String(err));
     }
   }
 
@@ -613,12 +613,12 @@ export function createBridgeModule({ ctx, options, log = () => {} } = {}) {
         input: START_INPUT_SCHEMA,
         execute: advisorStart,
       },
-      advisor_finish: {
-        name: "advisor_finish",
-        description: FINISH_DESCRIPTION,
+      advisor_inform: {
+        name: "advisor_inform",
+        description: INFORM_DESCRIPTION,
         options: { codemode: false },
-        input: FINISH_INPUT_SCHEMA,
-        execute: advisorFinish,
+        input: INFORM_INPUT_SCHEMA,
+        execute: advisorInform,
       },
     },
   };

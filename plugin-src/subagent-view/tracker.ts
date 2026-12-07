@@ -1,0 +1,263 @@
+// subagent-view: in-memory tracker of active child sessions.
+//
+// Pure, event-fed state: the server entry feeds every runtime event in and
+// seeds pre-existing children from the session store once per parent; the
+// subagents.list RPC reads tracked rows out. No session-store scans happen
+// here - rows exist because an event or an explicit seed said so.
+//
+// Event shapes (runtime 2.3.2, verified): the session info object resolves as
+// `properties.info ?? data.info ?? data` (the same hedge fusion-audit uses for
+// session.created). The run-state and delete events carry the session id flat
+// (`data.sessionID`, or `properties.sessionID` on legacy shapes).
+//
+// Row ordering for list(): direct children of the requested parent only,
+// running first, then startedAt ascending, insertion order on ties.
+//
+// All files ASCII only.
+
+export type SubagentStatus = "running" | "idle";
+
+export interface SubagentRow {
+  sessionID: string;
+  agent: string;
+  title: string;
+  status: SubagentStatus;
+  startedAt: string;
+}
+
+export interface SubagentTrackerOptions {
+  now?: () => Date;
+}
+
+// A seed row carries the parent it belongs to: the session store returns one
+// flat record per session, while tracker rows keep the parent on the side.
+export interface SubagentSeedRow extends SubagentRow {
+  parentID: string;
+}
+
+export interface SubagentTracker {
+  handleEvent(event: unknown): void;
+  seed(rows: SubagentSeedRow[]): void;
+  list(parentSessionID: string): SubagentRow[];
+}
+
+interface TrackedRow extends SubagentRow {
+  parentSessionID: string;
+  // Insertion order: the deterministic tiebreak for equal startedAt values.
+  seq: number;
+}
+
+const RUNNING_EVENTS = new Set(["session.execution.started"]);
+
+// Runtime 2.3.2 spells the terminal run events with the
+// `session.execution.` prefix; `session.idle` is the plain idle signal. The
+// unprefixed succeeded/failed/interrupted spellings are accepted too so a
+// shape change degrades to "idle" instead of leaving a row running forever.
+const IDLE_EVENTS = new Set([
+  "session.idle",
+  "session.succeeded",
+  "session.failed",
+  "session.interrupted",
+  "session.execution.succeeded",
+  "session.execution.failed",
+  "session.execution.interrupted",
+]);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+// Resolve an event to its session info object across the observed shapes.
+function eventInfo(event: Record<string, unknown>): Record<string, unknown> | null {
+  const props = isRecord(event.properties) ? event.properties : null;
+  if (props && isRecord(props.info)) return props.info;
+  const data = isRecord(event.data) ? event.data : null;
+  if (data) {
+    if (isRecord(data.info)) return data.info;
+    return data;
+  }
+  return null;
+}
+
+// Session id across both observed field names and both nesting shapes.
+function sessionIDOf(
+  event: Record<string, unknown>,
+  info: Record<string, unknown> | null
+): string | null {
+  const candidates: unknown[] = [];
+  if (info) candidates.push(info.id, info.sessionID);
+  const props = isRecord(event.properties) ? event.properties : null;
+  if (props) candidates.push(props.sessionID);
+  const data = isRecord(event.data) ? event.data : null;
+  if (data) candidates.push(data.sessionID);
+  for (const candidate of candidates) {
+    if (typeof candidate === "string" && candidate) return candidate;
+  }
+  return null;
+}
+
+// Epoch milliseconds from a session time value (number, Date, or date string).
+function toEpochMs(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === "string") {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+// Session time.created wins; otherwise the event's top-level `created` epoch
+// ms (there is no event.time.created); otherwise the injected clock.
+function startedAtOf(
+  info: Record<string, unknown> | null,
+  event: Record<string, unknown>,
+  now: () => Date
+): string {
+  const time = info && isRecord(info.time) ? info.time : null;
+  const fromSession = time ? toEpochMs(time.created) : null;
+  if (fromSession !== null) return new Date(fromSession).toISOString();
+  const fromEvent = toEpochMs(event.created);
+  if (fromEvent !== null) return new Date(fromEvent).toISOString();
+  return now().toISOString();
+}
+
+// Map one session-store record (SessionInfo: flat id/parentID/agent/title and
+// time.created) to a seed row. Records without an id or a parent are not
+// usable here and map to null. Seeded rows are always idle: after a restart a
+// pre-existing run is no longer running.
+export function subagentRowFromSession(
+  record: unknown,
+  options: SubagentTrackerOptions = {}
+): SubagentSeedRow | null {
+  if (!isRecord(record)) return null;
+  const sessionID =
+    typeof record.id === "string" && record.id
+      ? record.id
+      : typeof record.sessionID === "string" && record.sessionID
+        ? record.sessionID
+        : null;
+  if (!sessionID) return null;
+  const parentID =
+    typeof record.parentID === "string" && record.parentID ? record.parentID : null;
+  if (!parentID) return null;
+  const agent =
+    typeof record.agent === "string" && record.agent ? record.agent : "unknown";
+  const title = typeof record.title === "string" ? record.title : "";
+  const time = isRecord(record.time) ? record.time : null;
+  const fromSession = time ? toEpochMs(time.created) : null;
+  const now = typeof options.now === "function" ? options.now : () => new Date();
+  const startedAt =
+    fromSession !== null ? new Date(fromSession).toISOString() : now().toISOString();
+  return { sessionID, parentID, agent, title, status: "idle", startedAt };
+}
+
+export function createSubagentTracker(
+  options: SubagentTrackerOptions = {}
+): SubagentTracker {
+  const now = typeof options.now === "function" ? options.now : () => new Date();
+  const rows = new Map<string, TrackedRow>();
+  let seq = 0;
+
+  function handleEvent(event: unknown): void {
+    if (!isRecord(event) || typeof event.type !== "string") return;
+    const type = event.type;
+    const info = eventInfo(event);
+
+    if (type === "session.created") {
+      const sessionID = sessionIDOf(event, info);
+      const parentID = info && typeof info.parentID === "string" ? info.parentID : null;
+      if (!sessionID || !parentID) return;
+      const agent =
+        info && typeof info.agent === "string" && info.agent ? info.agent : "unknown";
+      const title = info && typeof info.title === "string" ? info.title : "";
+      const existing = rows.get(sessionID);
+      if (existing) {
+        // Replayed/duplicate create: refresh metadata, keep the first start.
+        existing.agent = agent;
+        existing.title = title;
+        existing.parentSessionID = parentID;
+        return;
+      }
+      rows.set(sessionID, {
+        sessionID,
+        parentSessionID: parentID,
+        agent,
+        title,
+        // A fresh session has not run yet.
+        status: "idle",
+        startedAt: startedAtOf(info, event, now),
+        seq: seq++,
+      });
+      return;
+    }
+
+    if (type === "session.deleted") {
+      const sessionID = sessionIDOf(event, info);
+      if (sessionID) rows.delete(sessionID);
+      return;
+    }
+
+    if (RUNNING_EVENTS.has(type) || IDLE_EVENTS.has(type)) {
+      const sessionID = sessionIDOf(event, info);
+      if (!sessionID) return;
+      const row = rows.get(sessionID);
+      if (!row) return;
+      row.status = RUNNING_EVENTS.has(type) ? "running" : "idle";
+    }
+  }
+
+  // Fill in rows discovered from the session store. Existing rows win: an
+  // event-created row may already be running, and a seeded row must never
+  // downgrade it or overwrite fresher metadata.
+  function seed(input: SubagentSeedRow[]): void {
+    if (!Array.isArray(input)) return;
+    for (const row of input) {
+      if (!row || typeof row !== "object") continue;
+      const sessionID = typeof row.sessionID === "string" ? row.sessionID : "";
+      const parentID = typeof row.parentID === "string" ? row.parentID : "";
+      if (!sessionID || !parentID) continue;
+      if (rows.has(sessionID)) continue;
+      rows.set(sessionID, {
+        sessionID,
+        parentSessionID: parentID,
+        agent: typeof row.agent === "string" && row.agent ? row.agent : "unknown",
+        title: typeof row.title === "string" ? row.title : "",
+        status: "idle",
+        startedAt:
+          typeof row.startedAt === "string" && row.startedAt
+            ? row.startedAt
+            : now().toISOString(),
+        seq: seq++,
+      });
+    }
+  }
+
+  function list(parentSessionID: string): SubagentRow[] {
+    if (typeof parentSessionID !== "string" || !parentSessionID) return [];
+    const matched: TrackedRow[] = [];
+    for (const row of rows.values()) {
+      if (row.parentSessionID === parentSessionID) matched.push(row);
+    }
+    matched.sort((a, b) => {
+      if (a.status !== b.status) return a.status === "running" ? -1 : 1;
+      const aStart = Date.parse(a.startedAt);
+      const bStart = Date.parse(b.startedAt);
+      if (aStart !== bStart) return aStart - bStart;
+      return a.seq - b.seq;
+    });
+    // Copies: callers never hold a live reference into the tracker state.
+    return matched.map(({ sessionID, agent, title, status, startedAt }) => ({
+      sessionID,
+      agent,
+      title,
+      status,
+      startedAt,
+    }));
+  }
+
+  return { handleEvent, seed, list };
+}

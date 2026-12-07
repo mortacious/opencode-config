@@ -1,22 +1,17 @@
 // fusion-channel: TUI plugin (plugin id "fusion-channel.tui").
 //
-// ONE /steer entry point:
-//  - "/steer <args>" forwards the raw arguments to the server "steer" RPC
-//    (source "command"); the server parses target/message, resolves the child,
-//    delivers, appends the channel-log line and notifies the orchestrator.
-//  - "/steer" (no arguments) opens a picker over the active session's direct
-//    children (running first), then a prompt for the message, and delivers
-//    through the SAME RPC with an explicit target.
+// The server "steer" command owns the "/steer" slash. Typed "/steer <args>"
+// is dispatched to it with the arguments as the command input; the server
+// parses target/message, resolves the child, delivers, appends the channel-log
+// line and notifies the orchestrator.
 //
-// The server command registration was removed on purpose: in 2.3.2 both a
-// keymap slash command and a server command feed the same prompt slash
-// completion (packages/tui/src/component/prompt/autocomplete.tsx appends
-// keymapCommands() results and data.location.command.list() results without
-// dedupe), so keeping both would show two "/steer" entries. Typed arguments
-// are dispatched to the keymap command first
-// (packages/tui/src/component/prompt/index.tsx argumentSlash branch), so the
-// keymap command is the single surface and the steer tool remains the
-// non-TUI path.
+// This TUI plugin keeps the palette entry only (no slash line):
+//  - bare invocation opens a picker over the active session's direct children
+//    (running first), then a prompt for the message, and delivers through the
+//    server "steer" RPC with an explicit target.
+//
+// The `steer` and `report` tools remain the agent path; every surface shares
+// lib/steer.js delivery logic.
 //
 // Resilience mirrors profile-switcher/tui.tsx: setup runs outside the host's
 // Solid component tree, so keymap.layer() is called from an always-mounted
@@ -153,7 +148,6 @@ export default Plugin.define({
                 "Send a steering message to a direct child session (bare invocation opens a picker)",
               group: "Fusion",
               palette: true,
-              slash: { name: "steer", arguments: true },
               run: async (input) => {
                 try {
                   const route = context.ui.router.current();

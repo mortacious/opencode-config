@@ -35,6 +35,7 @@ after(() => {
 });
 
 import { createSteerModule } from "../lib/steer.js";
+import channelPlugin from "../index.js";
 
 function makeCtx(options = {}) {
   const calls = { prompts: [], synthetics: [], lists: [], gets: [] };
@@ -746,4 +747,116 @@ test("rpc: deliver accepts raw command input and explicit picker targets", async
   assert.equal(anon.ok, true);
   assert.equal("agent" in anon, false, "null agent is omitted from the RPC output");
   rmSync(dir, { recursive: true, force: true });
+});
+
+test("rpc: a queued raw command input delivers as queue", async () => {
+  const { ctx, calls, sessions } = makeCtx();
+  sessions.set("ses_child", childInfo("ses_child", "ses_parent", "sidekick"));
+  const steer = createSteerModule({ ctx });
+  const result = await steer.deliverRpc({
+    parentSessionID: "ses_parent",
+    input: "ses_child hello",
+    delivery: "queue",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(result.delivery, "queue");
+  assert.equal(calls.prompts.length, 1);
+  assert.equal(calls.prompts[0].sessionID, "ses_child");
+  assert.equal(calls.prompts[0].text, "hello");
+  assert.equal(calls.prompts[0].delivery, "queue");
+});
+
+// ------------------------------------- server /steer command registration
+
+test("server command: /steer registers one command that delegates to deliverRpc", async () => {
+  const commands = [];
+  const disposed = [];
+  const rpcRegistrations = [];
+  const { ctx, calls, sessions } = makeCtx();
+  sessions.set("ses_child", childInfo("ses_child", "ses_parent", "sidekick"));
+  ctx.rpc = {
+    register: async (definition, handlers) => {
+      rpcRegistrations.push({ definition, handlers });
+      return { dispose: async () => disposed.push("rpc") };
+    },
+  };
+  ctx.command = {
+    transform: async (callback) => {
+      callback({ add: (definition) => commands.push(definition) });
+      return { dispose: async () => disposed.push("command") };
+    },
+  };
+  const tools = [];
+  ctx.tool = {
+    transform: async (callback) => {
+      callback({ add: (definition) => tools.push(definition) });
+      return { dispose: async () => disposed.push("tool") };
+    },
+  };
+  ctx.event = {
+    subscribe: () => ({
+      [Symbol.asyncIterator]: () => ({
+        next: async () => ({ done: true, value: undefined }),
+      }),
+    }),
+  };
+
+  const cleanup = await channelPlugin.setup(ctx);
+
+  // Command shape: exactly one /steer definition with a description and an
+  // async execute; the tool registrations and the picker RPC stay as before.
+  assert.equal(commands.length, 1, "exactly one server command");
+  const command = commands[0];
+  assert.equal(command.name, "steer");
+  assert.equal(typeof command.description, "string");
+  assert.ok(command.description.length > 0, "slash completion has a description");
+  assert.equal(typeof command.execute, "function");
+  assert.deepEqual(
+    tools.map((tool) => tool.name).sort(),
+    ["report", "steer"],
+    "tool registrations stay unchanged",
+  );
+  assert.equal(rpcRegistrations.length, 1, "the steer RPC stays registered for the picker");
+  assert.equal(typeof rpcRegistrations[0].handlers.children, "function");
+  assert.equal(typeof rpcRegistrations[0].handlers.deliver, "function");
+
+  // Typed arguments ride in the invocation prompt text and take the same
+  // delivery path as the RPC.
+  await command.execute({
+    sessionID: "ses_parent",
+    prompt: { text: "ses_child check the logs" },
+    delivery: "steer",
+  });
+  assert.equal(calls.prompts.length, 1);
+  assert.equal(calls.prompts[0].sessionID, "ses_child");
+  assert.equal(calls.prompts[0].text, "check the logs");
+  assert.equal(calls.prompts[0].delivery, "steer");
+  assert.equal(lastSynthetic(calls).metadata.fusionTools, "steer");
+  assert.match(lastSynthetic(calls).text, /via command: check the logs/);
+
+  await command.execute({
+    sessionID: "ses_parent",
+    prompt: { text: "ses_child then run the tests" },
+    delivery: "queue",
+  });
+  assert.equal(calls.prompts.length, 2);
+  assert.equal(calls.prompts[1].sessionID, "ses_child");
+  assert.equal(calls.prompts[1].text, "then run the tests");
+  assert.equal(calls.prompts[1].delivery, "queue", "queue delivery is threaded through");
+
+  // Missing arguments produce the command usage hint, never a prompt.
+  await command.execute({
+    sessionID: "ses_parent",
+    prompt: { text: "   " },
+    delivery: "steer",
+  });
+  assert.equal(calls.prompts.length, 2, "empty arguments deliver nothing");
+  assert.match(lastSynthetic(calls).text, /usage/i);
+
+  await cleanup();
+  assert.deepEqual(
+    disposed.sort(),
+    ["command", "rpc", "tool"],
+    "every registration is disposed on teardown",
+  );
 });

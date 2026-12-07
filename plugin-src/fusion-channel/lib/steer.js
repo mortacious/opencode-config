@@ -8,12 +8,13 @@
 //
 //  - steer tool (orchestrator -> child): target a direct child by session id
 //    or agent name and deliver with delivery "steer" (default) or "queue".
-//  - commandText: the /steer command body shared by the TUI slash command (via
-//    the "steer" RPC in index.js) and the tests. Bare invocation is handled by
-//    the TUI picker, which calls the RPC with an explicit target + message.
-//    `/steer <text>` delivers to the most recent running child; the first
-//    token is a target only when it starts with "ses" or names a direct
-//    child's agent.
+//  - commandText: the /steer command body shared by the server "steer" command
+//    and the TUI palette picker (via the "steer" RPC in index.js), and the
+//    tests. Bare invocation is handled by the TUI picker, which calls the RPC
+//    with an explicit target + message. `/steer <text>` delivers to the most
+//    recent running child; the first token is a target only when it starts
+//    with "ses" or names a direct child's agent. `delivery` defaults to
+//    "steer" and is threaded through from the caller.
 //  - report tool (child -> orchestrator): append one JSON line to the durable
 //    inbox (~/.local/state/opencode/fusion-inbox.jsonl) and mirror it live to
 //    the parent session (delivery "steer" when priority is "now", else
@@ -605,7 +606,8 @@ export function createSteerModule({ ctx, inboxPath } = {}) {
     return { target: null, message: text };
   }
 
-  async function runCommandText(parentSessionID, rawText) {
+  async function runCommandText(parentSessionID, rawText, delivery = "steer") {
+    const mode = delivery === "queue" ? "queue" : "steer";
     const text = String(rawText == null ? "" : rawText)
       .trim()
       .replace(/^\/steer\b/i, "")
@@ -622,7 +624,7 @@ export function createSteerModule({ ctx, inboxPath } = {}) {
         parentSessionID,
         target: parsed.target,
         message: parsed.message,
-        delivery: "steer",
+        delivery: mode,
         source: "command",
       });
     }
@@ -636,19 +638,20 @@ export function createSteerModule({ ctx, inboxPath } = {}) {
       parentSessionID,
       info,
       text,
-      "steer",
+      mode,
       "command",
       null,
     );
   }
 
   // /steer command body: same delivery path as the tool, plus the command's
-  // failure feedback aside. Never throws.
-  async function commandText(parentSessionID, rawText) {
+  // failure feedback aside. `delivery` defaults to "steer" for existing
+  // callers. Never throws.
+  async function commandText(parentSessionID, rawText, delivery = "steer") {
     if (!parentSessionID) return { ok: false, error: "steer: no calling session." };
     let result;
     try {
-      result = await runCommandText(parentSessionID, rawText);
+      result = await runCommandText(parentSessionID, rawText, delivery);
     } catch (err) {
       log({
         module: "steer",
@@ -718,7 +721,7 @@ export function createSteerModule({ ctx, inboxPath } = {}) {
       return { ok: false, error: "steer: parent session is required." };
     }
     if (input && typeof input.input === "string") {
-      return rpcResult(await commandText(parentSessionID, input.input));
+      return rpcResult(await commandText(parentSessionID, input.input, delivery));
     }
     const target =
       input && typeof input.target === "string" ? input.target.trim() : "";

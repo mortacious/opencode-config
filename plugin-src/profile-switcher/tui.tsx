@@ -462,7 +462,6 @@ export default Plugin.define({
               title: "Switch opencode profile",
               group: "Profile",
               palette: true,
-              slash: { name: "profile", arguments: true },
               run: async (input) => {
                 const argument = (input ?? "").trim();
                 if (argument) {

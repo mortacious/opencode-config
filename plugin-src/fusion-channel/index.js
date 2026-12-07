@@ -1,15 +1,15 @@
 // fusion-channel plugin package.
 //
-// The bidirectional Fusion channel. The TUI "/steer" command is a single
-// entry point: bare invocation opens a picker over direct children,
-// "/steer [agent|session-id] <message>" delivers directly. Both call the
-// server "steer" RPC, whose delivery/resolution/notification logic lives in
-// lib/steer.js; the `steer` tool is the non-TUI path for the same logic, and
-// the `report` tool lets a child write a mid-run note/question/blocker to the
-// orchestrator (durable JSON-lines inbox plus live delivery). Every steer
-// appends a channel-log line and surfaces a synthetic aside to the
-// orchestrator. Children are tracked from session.created events via parentID
-// (see lib/steer.js).
+// The bidirectional Fusion channel. The server "steer" command owns the
+// "/steer" slash: "/steer [agent|session-id] <message>" takes the typed
+// arguments and delivers through lib/steer.js. The TUI keymap command keeps
+// only the palette entry: bare invocation opens a picker over direct children
+// and calls the server "steer" RPC with an explicit target. The `steer` tool
+// is the non-TUI path for the same delivery logic, and the `report` tool lets
+// a child write a mid-run note/question/blocker to the orchestrator (durable
+// JSON-lines inbox plus live delivery). Every steer appends a channel-log
+// line and surfaces a synthetic aside to the orchestrator. Children are
+// tracked from session.created events via parentID (see lib/steer.js).
 //
 // Structured logging goes to ${HOME}/.local/state/opencode/fusion-channel.log
 // (see lib/log.js).
@@ -31,11 +31,10 @@ export default Plugin.define({
     log({ module: "channel", level: "info", msg: "setup (load/reload)" });
 
     // ---------------- steer module ----------------
-    // The TUI /steer command talks to the server through this RPC (the server
-    // command surface is deliberately NOT registered: both a keymap slash
-    // command and a server command feed the same prompt slash completion, so
-    // registering both would show two /steer entries). The steer tool is the
-    // non-TUI path; all of them share lib/steer.js delivery logic.
+    // The server /steer command and the TUI palette picker both feed this
+    // module: the command takes the typed arguments, the picker calls the RPC
+    // with an explicit target. Both go through lib/steer.js delivery logic, as
+    // does the `steer` tool.
     const steer = createSteerModule({ ctx });
     try {
       if (ctx.rpc && typeof ctx.rpc.register === "function") {
@@ -75,6 +74,48 @@ export default Plugin.define({
         error: String(err && err.stack ? err.stack : err),
       });
     }
+
+    // ---------------- /steer server command ----------------
+    // Owns the "/steer" slash: the TUI keymap command no longer claims it and
+    // keeps only the palette entry (bare invocation picker). Typed arguments
+    // arrive as the invocation prompt text and take the same deliverRpc path
+    // as the RPC, so target parsing, refusals and notifications stay in
+    // lib/steer.js. Commands and tools are separate namespaces: the steer and
+    // report tools below are unchanged.
+    try {
+      const regSteerCommand = await ctx.command.transform((editor) => {
+        editor.add({
+          name: "steer",
+          description:
+            "Steer a direct child session: /steer <target> <message>, where target is a session id or agent name",
+          execute: async (invocation) => {
+            const prompt = invocation.prompt;
+            await steer.deliverRpc({
+              parentSessionID: invocation.sessionID,
+              input:
+                prompt && typeof prompt.text === "string" ? prompt.text : "",
+              delivery: invocation.delivery === "queue" ? "queue" : "steer",
+              source: "command",
+            });
+          },
+        });
+      });
+      if (regSteerCommand) state.registrations.push(regSteerCommand);
+      log({
+        module: "steer",
+        level: "info",
+        msg: "steer command registered",
+        registrations: state.registrations.length,
+      });
+    } catch (err) {
+      log({
+        module: "steer",
+        level: "error",
+        msg: "steer command registration failed",
+        error: String(err && err.stack ? err.stack : err),
+      });
+    }
+
     try {
       const regSteerTools = await ctx.tool.transform((editor) => {
         editor.add(steer.tools.steer);

@@ -95,10 +95,17 @@ import { readProfileFile, type ProfileModelEntry } from "./parse.js";
 import { resolveInstanceProfile } from "./active.js";
 import { syncLaunchTierOverlay, syncProfileTiers } from "./tiers.js";
 import {
+  runProfileCommand,
+  type ProfileCommandDeps,
+  type ProfileSwitchOutcome,
+} from "./command.js";
+import {
   Profile,
   type ProfileAgentModelEntry,
   type ProfileAppliedEntry,
+  type ProfileCurrentResult,
   type ProfileListEntry,
+  type ProfileListResult,
   type ProfilePopulateInput,
   type ProfilePopulateSession,
   type ProfileSetResult,
@@ -821,6 +828,7 @@ export default Plugin.define({
     let cleanedUp = false;
     let emitChanged: ((active: string) => Promise<void>) | undefined;
     let disposeRpc: (() => Promise<void>) | undefined;
+    let disposeCommand: (() => Promise<void>) | undefined;
     let reevalTimer: ReturnType<typeof setTimeout> | undefined;
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
     // Serialization guard for THIS plugin's rpc event emission. A subscriber
@@ -1370,76 +1378,96 @@ export default Plugin.define({
       }, SETTLE_DELAY_MS);
     }
 
+    // ---- shared profile operations (rpc + server command) --------------
+    // The RPC handlers and the server /profile command read the same state and
+    // run the same switch path; keeping them here prevents the command from
+    // drifting from the RPC contract.
+    async function listProfiles(): Promise<ProfileListResult> {
+      const profiles: ProfileListEntry[] = [];
+      try {
+        for (const dirent of readdirSync(profilesDir, { withFileTypes: true })) {
+          if (!dirent.isDirectory()) continue;
+          const file = join(profilesDir, dirent.name, "opencode.jsonc");
+          if (existsSync(file)) {
+            profiles.push({ name: dirent.name, file });
+          }
+        }
+      } catch (err) {
+        log("warn", "failed to list profiles", { error: errorText(err) });
+      }
+      profiles.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+      return { active: activeName, profiles };
+    }
+
+    async function currentProfile(): Promise<ProfileCurrentResult> {
+      const tiers = currentTiers();
+      return {
+        active: activeName,
+        agents: currentAgentModels(),
+        ...(tiers ? { tiers, tierProfile: activeName } : {}),
+      };
+    }
+
+    async function switchProfile(name: unknown): Promise<ProfileSwitchOutcome> {
+      if (typeof name !== "string" || !isSafeProfileName(name)) {
+        return {
+          ok: false,
+          code: "unknown_profile",
+          message: "invalid profile name: " + String(name),
+          data: { name: String(name) },
+        };
+      }
+      if (!existsSync(join(profilesDir, name, "opencode.jsonc"))) {
+        return {
+          ok: false,
+          code: "unknown_profile",
+          message: "unknown profile: " + name,
+          data: { name },
+        };
+      }
+      // A tier-managed profile's overlay is GENERATED: regenerate it from the
+      // authored tiers before anything is persisted or applied, exactly like
+      // the launcher's sync. A failure refuses the switch - no state write,
+      // no model transform - and surfaces the tiers-sync error text.
+      const tiersSync = await syncProfileTiers({
+        configDir: CONFIG_DIR,
+        profile: name,
+      });
+      if (!tiersSync.ok) {
+        log("warn", "tier sync failed; switch refused", {
+          profile: name,
+          error: tiersSync.output,
+        });
+        return {
+          ok: false,
+          code: "tiers_sync_failed",
+          message: "tier sync failed for " + name + ": " + tiersSync.output,
+          data: { name, output: tiersSync.output },
+        };
+      }
+      const result = await applyProfile(name, {
+        persist: true,
+        emit: true,
+        migrate: true,
+        rescue: true,
+      });
+      // runtimeActive now came from this set, not from launch detection.
+      launchSuppressed = false;
+      return { ok: true, result };
+    }
+
     // ---- rpc registration ----------------------------------------------
     const rpcRegistration = await ctx.rpc.register(Profile, {
-      list: async () => {
-        const profiles: ProfileListEntry[] = [];
-        try {
-          for (const dirent of readdirSync(profilesDir, { withFileTypes: true })) {
-            if (!dirent.isDirectory()) continue;
-            const file = join(profilesDir, dirent.name, "opencode.jsonc");
-            if (existsSync(file)) {
-              profiles.push({ name: dirent.name, file });
-            }
-          }
-        } catch (err) {
-          log("warn", "failed to list profiles", { error: errorText(err) });
-        }
-        profiles.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
-        return { active: activeName, profiles };
-      },
-      current: async () => {
-        const tiers = currentTiers();
-        return {
-          active: activeName,
-          agents: currentAgentModels(),
-          ...(tiers ? { tiers, tierProfile: activeName } : {}),
-        };
-      },
+      list: async () => listProfiles(),
+      current: async () => currentProfile(),
       set: async (input, context) => {
-        const name = (input as { name?: unknown } | undefined)?.name;
-        if (typeof name !== "string" || !isSafeProfileName(name)) {
-          return context.error(
-            "unknown_profile",
-            "invalid profile name: " + String(name),
-            { name: String(name) }
-          );
+        const outcome = await switchProfile(
+          (input as { name?: unknown } | undefined)?.name
+        );
+        if (!outcome.ok) {
+          return context.error(outcome.code, outcome.message, outcome.data);
         }
-        if (!existsSync(join(profilesDir, name, "opencode.jsonc"))) {
-          return context.error(
-            "unknown_profile",
-            "unknown profile: " + name,
-            { name }
-          );
-        }
-        // A tier-managed profile's overlay is GENERATED: regenerate it from the
-        // authored tiers before anything is persisted or applied, exactly like
-        // the launcher's sync. A failure refuses the switch - no state write,
-        // no model transform - and surfaces the tiers-sync error text.
-        const tiersSync = await syncProfileTiers({
-          configDir: CONFIG_DIR,
-          profile: name,
-        });
-        if (!tiersSync.ok) {
-          log("warn", "tier sync failed; switch refused", {
-            profile: name,
-            error: tiersSync.output,
-          });
-          return context.error(
-            "tiers_sync_failed",
-            "tier sync failed for " + name + ": " + tiersSync.output,
-            { name, output: tiersSync.output }
-          );
-        }
-        const result = await applyProfile(name, {
-          persist: true,
-          emit: true,
-          migrate: true,
-          rescue: true,
-        });
-        // runtimeActive now came from this set, not from launch detection.
-        launchSuppressed = false;
-        return result;
+        return outcome.result;
       },
       populate: async (input) => {
         const populateInput = input as ProfilePopulateInput | undefined;
@@ -1642,6 +1670,66 @@ export default Plugin.define({
       );
     };
     disposeRpc = () => rpcRegistration.dispose();
+
+    // ---- server /profile command ---------------------------------------
+    // The TUI keymap command id "profile-switcher.switch" keeps its palette
+    // entry and dialog; only its slash registration is gone now that the
+    // server owns /profile and replies through the synthetic session message.
+    const profileCommandDeps: ProfileCommandDeps = {
+      list: listProfiles,
+      current: currentProfile,
+      switchProfile,
+    };
+    if (ctx.command && typeof ctx.command.transform === "function") {
+      try {
+        const commandRegistration = await ctx.command.transform((editor) => {
+          editor.add({
+            name: "profile",
+            description: "Show or switch the active opencode profile",
+            execute: async (invocation) => {
+              const prompt = (invocation as { prompt?: unknown }).prompt;
+              const text =
+                typeof prompt === "string"
+                  ? prompt
+                  : typeof (prompt as { text?: unknown } | undefined)?.text ===
+                      "string"
+                    ? (prompt as { text: string }).text
+                    : "";
+              let reply: string;
+              try {
+                reply = await runProfileCommand(text, profileCommandDeps);
+              } catch (err) {
+                log("warn", "profile command failed", {
+                  error: errorText(err),
+                });
+                reply = "profile: " + errorText(err);
+              }
+              try {
+                await ctx.session.synthetic({
+                  sessionID: invocation.sessionID,
+                  text: reply,
+                  description: "profile command",
+                  resume: false,
+                });
+              } catch (err) {
+                log("warn", "profile command feedback failed", {
+                  error: errorText(err),
+                });
+              }
+            },
+          });
+        });
+        if (commandRegistration) {
+          disposeCommand = () => commandRegistration.dispose();
+        }
+      } catch (err) {
+        log("warn", "profile command registration failed", {
+          error: errorText(err),
+        });
+      }
+    } else {
+      log("warn", "profile command registration unavailable; /profile disabled");
+    }
 
     // ---- provider/model event subscription (debounced) -----------------
     const controller = new AbortController();
@@ -1858,6 +1946,16 @@ export default Plugin.define({
             error: errorText(err),
           });
         }
+      }
+      if (disposeCommand) {
+        try {
+          await disposeCommand();
+        } catch (err) {
+          log("warn", "failed to dispose profile command", {
+            error: errorText(err),
+          });
+        }
+        disposeCommand = undefined;
       }
       log("info", "cleanup: plugin unloaded", { active: activeName });
     };

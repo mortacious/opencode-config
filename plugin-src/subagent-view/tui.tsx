@@ -8,15 +8,17 @@
 // (SlotMap in the installed @opencode/plugin typings), so the section is
 // per-open-session and reactive.
 //
-// Data access mirrors the built-in plugin:
-//   - context.data.session.list() is the reactive store of SessionInfo; children
-//     of the open session are those with parentID === sessionID.
-//   - context.data.session.status(childID) gives "idle" | "running".
-//   - context.data.location.model.list() gives ModelInfo; a child's model label
-//     is resolved by matching ModelInfo.providerID + ModelInfo.id against
-//     SessionInfo.model (the same providerID + id match the built-in
-//     contextUsage util uses), with ModelInfo.name as the display name and
-//     ModelInfo.limit.context as the context window.
+// Data access:
+//   - context.client.rpc(Subagents).list({ parentSessionID }, rpcOptions()) is
+//     the row source: the tracked direct children of the open session, with
+//     agent, title, status ("running" | "idle") and startedAt. The server half
+//     is the single source of truth; this plugin never scans the session store
+//     and never reads per-row status from the session store.
+//   - context.data.location.model.list() gives ModelInfo; a row's model label
+//     is resolved by matching ModelInfo.providerID + ModelInfo.id against the
+//     SessionInfo.model fetched per row (the same providerID + id match the
+//     built-in contextUsage util uses), with ModelInfo.name as the display name
+//     and ModelInfo.limit.context as the context window.
 //   - The context figure (tokens + percent-of-context) comes from the newest
 //     assistant message's tokens for the child session, using the same 5-field
 //     formula (input + output + reasoning + cache.read + cache.write) as the
@@ -42,39 +44,39 @@
 // columns in v2.3.2 (42 minus the 2+2 padding, plus the inner paddingRight 1)
 // and carries no width prop, so the root box's ref reads its layout-resolved
 // width and onSizeChange keeps that measurement current. Titles come from
-// SessionInfo.title only - no transcript fetch.
+// the RPC row's title only - no transcript fetch.
 //
-// The store does not update child tokens mid-run, so while at least one child
-// is running a 2s poll calls context.client.session.get({ sessionID }) plus a
-// lightweight context.client.message.list({ sessionID, limit: 5, order: "desc",
-// type: "assistant" }) for each running child, and holds the newest assistant
-// message's tokens plus the store's cost/model in a local map that takes
-// precedence over the store; entries are dropped once a child stops running.
+// A 2s poll calls the RPC for the row list every tick (the RPC pushes nothing,
+// so this is how a new child, a title change, or a status change reaches the
+// sidebar) and, while at least one row is running, context.client.session.get({
+// sessionID }) plus a lightweight context.client.message.list({ sessionID,
+// limit: 5, order: "desc", type: "assistant" }) for each running child. The
+// fetched session info and newest assistant message tokens are held in local
+// maps that take precedence over the per-row cache; a row's live entry is
+// dropped once it stops running and the per-row session-info/message values
+// stay for line 2.
 // The newest assistant row may be an in-progress step with no tokens, so the
 // first row carrying tokens is used (preferring a completed step), and the
-// poll never falls back to the store's cumulative SessionInfo.tokens while any
+// poll never falls back to the cumulative SessionInfo.tokens while any
 // message-level value is known - that fallback is what made the figure
 // oscillate.
 // Each poll also writes those message tokens into the shared per-child cache
 // (finishedTokens), so a finished child's figure is the last message-level
 // value observed during its run rather than the warm-up value fetched at the
-// start. Children that were already finished at load fetch their last assistant
-// message tokens once, cached by child id, when their row is first rendered; a
+// start. A row that has no cached detail fetches session.get plus its last
+// assistant message tokens once, cached by child id, when it first appears; a
 // running child with no live entry yet also kicks off that same one-shot cached
 // fetch so the message-level figure shows within one round-trip instead of
 // waiting up to 2s. A fetch that yields no tokens stays retryable. When nothing
-// runs, the poll makes no network calls.
+// runs, the poll makes no per-row network calls (only the 2s row-list RPC).
 //
 // context.client.message.list() returns SessionMessagesResponse; with
 // limit: 5 / order: "desc" / type: "assistant" the newest assistant messages
 // come newest-first in data, and the tokens are read straight from them (no
 // transcript download).
 //
-// A one-shot supplement enumerates the open session's children through
-// context.client.session.list({ directory, parentID, limit, cursor }) and merges
-// any child id missing from the reactive store as a static fallback entry (store
-// values always win when present). Every failure is swallowed: the reactive
-// store alone is enough for the section to work.
+// Every failure is swallowed: a failed row fetch keeps the previous rows, and
+// a failed per-row detail fetch only leaves line 2 on its cached value.
 //
 // setup() wraps all registration in try/catch and swallows failures (the
 // profile-switcher/tui.tsx convention).
@@ -98,6 +100,12 @@ import type {
   SessionInfo,
   TokenUsageInfo,
 } from "@opencode/client";
+
+import {
+  Subagents,
+  type SubagentRow,
+  type SubagentsListResult,
+} from "./rpc.js";
 
 function errorText(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -212,30 +220,51 @@ type LiveUsage = {
   modelRef: ModelRef | undefined;
 };
 
-function Subagents(props: { context: Plugin.Context; sessionID: string }) {
+function SubagentsSection(props: { context: Plugin.Context; sessionID: string }) {
   const context = props.context;
+  const rpc = context.client.rpc(Subagents);
+
+  // Same routing-scope convention as fusion-channel/tui.tsx: the verified
+  // routing key is the x-opencode-directory request header.
+  function rpcOptions():
+    | { headers: { "x-opencode-directory": string } }
+    | undefined {
+    const directory = context.location?.directory;
+    if (typeof directory !== "string" || !directory) return undefined;
+    return {
+      headers: { "x-opencode-directory": encodeURIComponent(directory) },
+    };
+  }
+
   // Section collapse state, persisted (mirrors the built-in MCP sidebar
   // section's context.storage.store("view", ...) call shape). Sections with
   // <= 2 children are never collapsible and show no arrow.
   const [view, updateView] = context.storage.store("view", {
     initial: { open: true },
   });
-  // Static fallback entries fetched once per mount, keyed by child id. The
-  // reactive store always wins when it has the same id.
-  const [fallback, setFallback] = createSignal<Map<string, SessionInfo>>(
+  // Tracked child rows from the subagents.list RPC (the server half is the
+  // single source; this plugin never scans the session store). Refreshed on
+  // mount and by the 2s poll below.
+  const [rows, setRows] = createSignal<SubagentRow[]>([]);
+  // Per-row SessionInfo from the one-shot detail fetch, keyed by child id.
+  // Supplies line 2's model, cost, and last-resort token count when a row is
+  // not running (a running row's live entry or the message-token cache wins);
+  // kept after a row stops so line 2 keeps its last known values.
+  const [sessionInfo, setSessionInfo] = createSignal<Map<string, SessionInfo>>(
     new Map()
   );
+  const infoRequested = new Set<string>();
   // Live usage for currently-running children, keyed by child id. Refreshed by
   // a 2s poll (below); entries are removed as soon as a child stops running so
-  // completed children fall back to the store's final values.
+  // completed children keep their cached per-row values.
   const [live, setLive] = createSignal<Map<string, LiveUsage>>(new Map());
   // Newest assistant message tokens, keyed by child id. Seeded once when a
   // child's row is first rendered (finished children to restore the per-message
   // figure; a running child as a warm-up before its first poll entry), then
   // kept fresh by the running-child poll so a finished child shows the last
-  // message-level value observed during its run. The reactive store carries
-  // only the cumulative SessionInfo.tokens, so this avoids showing that
-  // overshoot (and avoids refetching on every render).
+  // message-level value observed during its run. The session's own token total
+  // is cumulative, so this avoids showing that overshoot (and avoids refetching
+  // on every render).
   const [finishedTokens, setFinishedTokens] = createSignal<
     Map<string, TokenUsageInfo>
   >(new Map());
@@ -287,6 +316,49 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
     });
   }
 
+  // Store the per-row session info fetched by the one-shot detail fetch (and
+  // refreshed by the running-child poll).
+  function cacheSessionInfo(id: string, info: SessionInfo): void {
+    setSessionInfo((prev) => {
+      const next = new Map(prev);
+      next.set(id, info);
+      return next;
+    });
+  }
+
+  // One-shot (per child) session.get for a row's model, cost, and token
+  // fallback. A failed fetch is retried on a later poll; a row already in the
+  // cache is never refetched here (running rows refresh through the live poll).
+  async function fetchSessionInfo(id: string): Promise<void> {
+    try {
+      const res = await context.client.session.get({ sessionID: id });
+      const info = ((res as { data?: SessionInfo })?.data ?? res) as
+        | SessionInfo
+        | undefined;
+      if (!info || typeof info.id !== "string") {
+        infoRequested.delete(id);
+        return;
+      }
+      cacheSessionInfo(id, info);
+    } catch {
+      // best-effort; line 2 keeps its cached values and a later poll retries
+      infoRequested.delete(id);
+    }
+  }
+
+  // Returns cached session info for a row, kicking off the one-time fetch on
+  // first request. Plain Set guards against repeated fetches across renders; a
+  // failed fetch drops the guard so a later poll can retry.
+  function ensureSessionInfo(id: string): SessionInfo | undefined {
+    const cached = sessionInfo().get(id);
+    if (cached) return cached;
+    if (!infoRequested.has(id)) {
+      infoRequested.add(id);
+      void fetchSessionInfo(id);
+    }
+    return undefined;
+  }
+
   // One-shot (per child) fetch of the newest assistant message tokens, cached
   // by child id. Only defined tokens are cached, and a fetch that yields
   // nothing (or fails) is left retryable instead of being marked done
@@ -303,8 +375,8 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
       if (finishedTokens().has(id)) return;
       cacheFinishedTokens(id, tokens);
     } catch {
-      // best-effort; the store fallback covers the rest and a later render
-      // retries this child
+      // best-effort; the cached session value covers the rest and a later
+      // render retries this child
       finishedRequested.delete(id);
     }
   }
@@ -324,33 +396,53 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
     return undefined;
   }
 
+  // Fetch the row list from the server half. A failure keeps the previous
+  // rows; the next tick retries.
+  async function refreshRows(): Promise<void> {
+    try {
+      const result = (await rpc.list(
+        { parentSessionID: props.sessionID },
+        rpcOptions()
+      )) as SubagentsListResult;
+      if (Array.isArray(result?.subagents)) setRows(result.subagents);
+    } catch {
+      // keep the previous rows
+    }
+  }
+
   async function refreshLive(): Promise<void> {
     try {
-      // Same status source the component already uses.
-      const running = children().filter(
-        (child) => statusOf(child.id) === "running"
-      );
+      const running = rows().filter((row) => row.status === "running");
+      // Seed line 2 for rows that are not running: the per-row detail fetch
+      // (session info and newest assistant message tokens) runs once per row.
+      // Running rows refresh theirs in the loop below.
+      for (const row of rows()) {
+        if (row.status !== "running") ensureSessionInfo(row.sessionID);
+      }
       if (running.length === 0) {
-        // Nothing running: no network calls; drop stale entries so completed
-        // children render the store's final values.
+        // Nothing running: no per-row network calls; drop stale live entries
+        // so completed children keep their cached values.
         if (live().size > 0) setLive(new Map());
         return;
       }
       const previous = live();
       const next = new Map<string, LiveUsage>();
-      for (const child of running) {
-        const prior = previous.get(child.id);
+      for (const row of running) {
+        const prior = previous.get(row.sessionID);
         try {
           const res = await context.client.session.get({
-            sessionID: child.id,
+            sessionID: row.sessionID,
           });
-          const info = (res as { data?: SessionInfo })?.data ?? res;
+          const info = ((res as { data?: SessionInfo })?.data ?? res) as
+            | SessionInfo
+            | undefined;
+          if (info) cacheSessionInfo(row.sessionID, info);
           // Prefer the newest assistant message's tokens (matches the built-in
           // context indicator); SessionInfo.tokens is the cumulative session
           // total and is used only as a fallback.
           let msgTokens: TokenUsageInfo | undefined;
           try {
-            msgTokens = await fetchLatestAssistantTokens(child.id);
+            msgTokens = await fetchLatestAssistantTokens(row.sessionID);
           } catch {
             msgTokens = undefined;
           }
@@ -359,26 +451,26 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
           // jumps and overshoots every time an in-progress step has no tokens
           // yet. Order: this poll's message tokens, then the previous live
           // value, then the cached message value, and only for a brand-new
-          // session with no assistant usage at all the store's total.
+          // session with no assistant usage at all the fetched session total.
           const tokens =
             msgTokens ??
             prior?.tokens ??
-            finishedTokens().get(child.id) ??
+            finishedTokens().get(row.sessionID) ??
             info?.tokens;
           // Keep the shared cache fresh while running so the value survives the
           // live-entry drop when the child finishes (only message-level tokens,
           // never the cumulative SessionInfo.tokens fallback).
-          if (msgTokens) cacheFinishedTokens(child.id, msgTokens);
-          next.set(child.id, {
+          if (msgTokens) cacheFinishedTokens(row.sessionID, msgTokens);
+          next.set(row.sessionID, {
             tokens,
-            cost: info?.cost,
+            cost: info?.cost ?? prior?.cost ?? 0,
             modelRef: info?.model,
           });
           if (totalTokens(prior?.tokens) !== totalTokens(tokens)) {
             console.info(
               "[subagent-view.tui] live " +
                 JSON.stringify({
-                  sessionID: child.id,
+                  sessionID: row.sessionID,
                   tokens: totalTokens(tokens),
                   cost: info?.cost,
                 })
@@ -386,8 +478,8 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
           }
         } catch {
           // Keep the previous live entry for this child if we had one; the
-          // store fallback covers the rest.
-          if (prior) next.set(child.id, prior);
+          // cached per-row detail covers the rest.
+          if (prior) next.set(row.sessionID, prior);
         }
       }
       setLive(next);
@@ -396,40 +488,10 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
     }
   }
 
-  async function loadFallback(): Promise<void> {
-    try {
-      const directory = context.location?.directory;
-      if (typeof directory !== "string" || !directory) return;
-      const merged = new Map<string, SessionInfo>();
-      let cursor: string | undefined;
-      let pages = 0;
-      while (merged.size < 100 && pages < 100) {
-        pages++;
-        const res = await context.client.session.list({
-          directory,
-          parentID: props.sessionID,
-          limit: 50,
-          ...(cursor === undefined ? {} : { cursor }),
-        });
-        const page: SessionInfo[] = res?.data ?? [];
-        for (const info of page) {
-          try {
-            if (typeof info?.id !== "string") continue;
-            if (info.parentID !== props.sessionID) continue;
-            if (!merged.has(info.id)) merged.set(info.id, info);
-          } catch {
-            // skip this entry only
-          }
-        }
-        if (page.length === 0) break;
-        const next = res?.cursor?.next;
-        if (typeof next !== "string" || !next) break;
-        cursor = next;
-      }
-      if (merged.size > 0) setFallback(merged);
-    } catch {
-      // populate is best-effort; the reactive store alone suffices
-    }
+  // One poll tick: refresh the row list, then the per-row details.
+  async function refresh(): Promise<void> {
+    await refreshRows();
+    await refreshLive();
   }
 
   onMount(() => {
@@ -437,62 +499,30 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
     // A zero width keeps the 37-column fallback.
     const measured = rootBox?.width;
     if (typeof measured === "number" && measured > 0) setWidth(measured);
-    void loadFallback();
+    void refresh();
     const timer = setInterval(() => {
       if (refreshing) return;
       refreshing = true;
-      void refreshLive().finally(() => {
+      void refresh().finally(() => {
         refreshing = false;
       });
     }, 2000);
     onCleanup(() => clearInterval(timer));
   });
 
-  function statusOf(id: string): "idle" | "running" {
-    try {
-      return context.data.session.status(id);
-    } catch {
-      return "idle";
-    }
-  }
-
-  // Reactive child list: store children filtered by parentID, supplemented by
-  // the static fallback entries. Running children first, then most-recently
-  // updated.
-  const children = createMemo<SessionInfo[]>(() => {
-    let storeList: SessionInfo[] = [];
-    try {
-      storeList = context.data.session.list();
-    } catch {
-      storeList = [];
-    }
-    const merged = new Map<string, SessionInfo>(fallback());
-    for (const info of storeList) {
-      try {
-        if (info.parentID === props.sessionID) merged.set(info.id, info);
-      } catch {
-        // skip this entry only
-      }
-    }
-    const out = Array.from(merged.values());
-    out.sort((a, b) => {
-      const aRunning = statusOf(a.id) === "running" ? 0 : 1;
-      const bRunning = statusOf(b.id) === "running" ? 0 : 1;
-      if (aRunning !== bRunning) return aRunning - bRunning;
-      return (b.time?.updated ?? 0) - (a.time?.updated ?? 0);
-    });
-    return out;
-  });
+  // Child rows from the subagents.list RPC (the server half orders them
+  // running first, then by start time).
+  const children = createMemo<SubagentRow[]>(() => rows());
 
   // Single-line task label for a child row, from the child session's title
   // alone (no transcript fetch). Upstream titles a child "@<agent> subagent
   // <task>"; that prefix is stripped case-insensitively so the row shows the
   // task, and an absent or prefix-only title degrades to "Child session".
-  function taskLabel(info: SessionInfo): string {
-    const title = typeof info.title === "string" ? info.title.trim() : "";
+  function taskLabel(row: SubagentRow): string {
+    const title = typeof row.title === "string" ? row.title.trim() : "";
     if (!title) return "Child session";
     const agent =
-      typeof info.agent === "string" && info.agent ? info.agent : "";
+      typeof row.agent === "string" && row.agent ? row.agent : "";
     if (agent) {
       const prefix = "@" + agent + " subagent";
       if (title.toLowerCase().startsWith(prefix.toLowerCase())) {
@@ -519,34 +549,36 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
   // agent name, and the agent-to-label gap, so the label carries the ellipsis
   // when space runs out. Line 2 caps the model label first, so the usage and
   // cost columns stay visible on a narrow sidebar.
-  function linesFor(info: SessionInfo): {
+  function linesFor(row: SubagentRow): {
     bullet: string;
     agent: string;
     title: string;
     line2: string;
     running: boolean;
   } {
-    const running = statusOf(info.id) === "running";
-    const liveEntry = live().get(info.id);
+    const running = row.status === "running";
+    const id = row.sessionID;
+    const liveEntry = live().get(id);
+    const detail = sessionInfo().get(id);
     const agent =
-      typeof info.agent === "string" && info.agent ? info.agent : "subagent";
-    const model = resolveModel(context, liveEntry?.modelRef ?? info.model);
+      typeof row.agent === "string" && row.agent ? row.agent : "subagent";
+    const model = resolveModel(context, liveEntry?.modelRef ?? detail?.model);
     // Running children use the poll's newest-assistant-message tokens; until the
     // first poll result arrives they also use the one-shot cached fetch as a
     // warm-up. Finished children use the shared cache, which the poll kept
     // updated while they ran (or the one-shot fetch if they finished at load).
-    // SessionInfo.tokens is only the fallback when no message tokens are
+    // The fetched session total is only the fallback when no message tokens are
     // obtainable.
     const tokens = running
-      ? (liveEntry?.tokens ?? ensureFinishedTokens(info.id) ?? info.tokens)
-      : (ensureFinishedTokens(info.id) ?? info.tokens);
+      ? (liveEntry?.tokens ?? ensureFinishedTokens(id) ?? detail?.tokens)
+      : (ensureFinishedTokens(id) ?? detail?.tokens);
     const max = usableWidth(width());
     // Stage 1 of line 2: the model label may take at most ~45% of the width,
     // so the usage and cost columns survive.
     const modelMax = Math.max(10, Math.floor(width() * 0.45));
     const bullet = running ? "*" : "-";
     const title = truncate(
-      taskLabel(info),
+      taskLabel(row),
       Math.max(0, max - agent.length - 3)
     );
     const line2 = truncate(
@@ -555,7 +587,7 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
         "  " +
         usageText(tokens, model.contextLimit) +
         "  " +
-        costText(liveEntry?.cost ?? info.cost),
+        costText(liveEntry?.cost ?? detail?.cost ?? 0),
       max
     );
     return {
@@ -567,20 +599,21 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
     };
   }
 
-  // Running entries first (children() is already sorted running-first), then
-  // exactly one blank spacer line between the two groups when both exist.
-  const runningChildren = createMemo<SessionInfo[]>(() =>
-    children().filter((info) => statusOf(info.id) === "running")
+  // Running entries first (rows() is already ordered running-first by the
+  // server), then exactly one blank spacer line between the two groups when
+  // both exist.
+  const runningChildren = createMemo<SubagentRow[]>(() =>
+    children().filter((row) => row.status === "running")
   );
-  const finishedChildren = createMemo<SessionInfo[]>(() =>
-    children().filter((info) => statusOf(info.id) !== "running")
+  const finishedChildren = createMemo<SubagentRow[]>(() =>
+    children().filter((row) => row.status !== "running")
   );
 
   // One entry block: no margin of its own (the only gap is the single spacer
   // between the running and finished groups). A child/subagent session is not
   // tab-openable (tabs are root-session tabs only), so a click navigates instead;
   // best-effort and silent.
-  function entry(info: SessionInfo) {
+  function entry(info: SubagentRow) {
     const row = createMemo(() => linesFor(info));
     return (
       <box
@@ -589,7 +622,7 @@ function Subagents(props: { context: Plugin.Context; sessionID: string }) {
           try {
             context.ui.router.navigate({
               type: "session",
-              sessionID: info.id,
+              sessionID: info.sessionID,
             });
           } catch {
             // navigation is best-effort
@@ -734,7 +767,7 @@ export default Plugin.define({
       const removeSlot = context.ui.slot({
         append: "sidebar.content",
         render: (props) => (
-          <Subagents context={context} sessionID={props.sessionID} />
+          <SubagentsSection context={context} sessionID={props.sessionID} />
         ),
       });
       disposers.push(removeSlot);

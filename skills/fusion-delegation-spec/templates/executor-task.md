@@ -36,7 +36,7 @@ _Conventions, preserved behavior, out-of-scope refactors._
 
 ## Verification
 
-<!-- Exact command(s), the directory to run them from, and the expected outcome. Include the project's standard gate even when the change looks small. -->
+<!-- Exact command(s), the directory to run them from, and the expected outcome. Include the project's standard gate even when the change looks small. For commands expected to run longer than about a minute, spec the background: true launch and the completion notification to wait for; never a foreground wait or polling. -->
 
 ```bash
 <command>

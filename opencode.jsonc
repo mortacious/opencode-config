@@ -71,7 +71,9 @@
     { "action": "prune", "resource": "*", "effect": "allow" },
     // Fusion channel tools: global/session rules evaluate last, so these allows work inside blanket-deny shells; the steer tool itself confines targets to direct children.
     { "action": "steer", "resource": "*", "effect": "allow" },
-    { "action": "report", "resource": "*", "effect": "allow" }
+    { "action": "report", "resource": "*", "effect": "allow" },
+    // Kernel skill hidden from the catalog while its plugin is disabled (2026-12-07); remove together with the plugin re-enable.
+    { "action": "skill", "resource": "kernel", "effect": "deny" }
   ],
   "mcp": {
     "servers": {

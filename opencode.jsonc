@@ -23,7 +23,8 @@
       "package": "./plugin-src/advisor-bridge",
       "options": { "agent": "advisor", "titlePrefix": "Advisor: " }
     },
-    "./plugin-src/kernel",
+    // Temporarily disabled 2026-12-07: the kernel plugin crashes; re-enable by uncommenting the line below.
+    // "./plugin-src/kernel",
     "./plugin-src/profile-switcher",
     "./plugin-src/subagent-view",
     {

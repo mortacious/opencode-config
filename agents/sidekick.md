@@ -292,6 +292,8 @@ you did not observe.
 ## Long-running commands
 
 - Commands expected to take more than about a minute - scripts, training runs, long test or e2e suites, builds - start with the shell tool's `background: true` parameter. The foreground timeout is a safety net, not the plan.
+- For a long job whose output exposes progress, launch it through the wrapper with `background: true`: `opencode-progress run --pattern '<regex>' -- <cmd>`. The regex uses the named groups `percent`, `current`, `total`, `eta`, `rate`, and `message`; omit `--pattern` for elapsed-only jobs. Scripts may also emit `::progress key=value` lines.
+- The wrapper keeps the transcript free of raw progress bars by suppressing matched lines and writes a per-job state file; its start line reports the job id (`progress: job <id> started`). Query the `progress` tool when the user asks or on demand to see status - never sleep, tail, or poll to watch a job.
 - After launching, write one line such as `Backgrounded shell <id>, waiting for completion notification` and end your turn. Do not wait, sleep, tail in a loop, or re-run the command, and do not report the work complete or failed before the notification arrives.
 - If a foreground command is moved to the background when it exceeds its timeout, treat it the same way: do not sleep or restart it; end the turn and wait for the notification.
 - The runtime delivers a `<shell id="..." state="completed">` message and resumes the session; read the streamed output it carries, then verify and report normally.

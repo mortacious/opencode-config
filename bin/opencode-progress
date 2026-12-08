@@ -1,0 +1,643 @@
+#!/usr/bin/env python3
+"""opencode-progress - run a command and expose its progress.
+
+Usage:
+    opencode-progress run [--pattern REGEX] [--no-pty] -- CMD...
+
+The child runs under a pty by default, so progress bars (tqdm and friends)
+keep emitting as if attached to a terminal. Output is split on carriage
+returns and newlines into logical lines: lines matching a progress pattern
+are suppressed from stdout and merged into an atomic JSON state file, while
+every other line is passed through on its own newline-terminated line.
+
+Named groups understood in a pattern: percent, current, total, eta, rate,
+message. `::progress key=value` lines (keys from that list) are consumed as
+explicit updates. A job state file is written atomically to
+`$OPENCODE_PROGRESS_STATE_DIR` or `~/.local/state/opencode/progress` as
+`<jobID>.json`, with `$OPENCODE_SESSION_ID` recorded when set.
+"""
+
+import argparse
+import errno
+import json
+import os
+import pty
+import re
+import secrets
+import shlex
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+from datetime import datetime, timezone
+
+DEFAULT_STATE_DIR = "~/.local/state/opencode/progress"
+
+PROGRESS_FIELDS = ("percent", "current", "total", "eta", "rate", "message")
+NUMERIC_FIELDS = ("percent", "current", "total")
+
+PROGRESS_PREFIX = "::progress"
+
+PROGRESS_KEY_RE = re.compile(r"\b(percent|current|total|eta|rate|message)=")
+
+DEFAULT_PATTERNS = (
+    # tqdm style, with an optional text/desc prefix, an optional percent, and
+    # a numeric or "?" total:
+    #   " 60%|#####     | 6/10 [00:10<00:06,  1.00it/s] message"
+    #   "Epoch 1: 50%|#####     | 5/10 [00:10<00:06,  1.00it/s]"
+    #   "Epoch 1: |#####     | 1/? [00:01<?, ?it/s]"
+    r"^\s*(?:[^|\r\n]*?\s+)?(?:(?P<percent>\d{1,3})%)?\|[^|]*\|"
+    r"\s*(?P<current>\d+)/(?P<total>\d+|\?)"
+    r"(?:\s*\[[^<\],]*(?:<(?P<eta>[^,\]]*))?(?:,\s*(?P<rate>[^\]]*))?\])?"
+    r"(?:\s+(?P<message>.*?))?\s*$",
+    # bare "NN%" line, optionally followed by a message
+    r"^\s*(?P<percent>\d{1,3})%(?:[ \t]+(?P<message>.*?))?[ \t]*$",
+)
+
+LINE_BREAK_RE = re.compile(rb"\r\n|\r|\n")
+
+
+def utc_now():
+    """Current UTC time as an ISO-8601 string with millisecond precision."""
+    return (
+        datetime.now(timezone.utc)
+        .isoformat(timespec="milliseconds")
+        .replace("+00:00", "Z")
+    )
+
+
+def to_number(value):
+    """Parse an int or float, returning the original string if it is neither."""
+    text = value.strip()
+    try:
+        return int(text)
+    except ValueError:
+        pass
+    try:
+        return float(text)
+    except ValueError:
+        return text
+
+
+def clean_ascii(value, limit=160):
+    """Collapse control characters and non-ASCII for the stdout progress line."""
+    text = re.sub(r"[\r\n\t]+", " ", str(value)).strip()
+    text = text.encode("ascii", "replace").decode("ascii")
+    if len(text) > limit:
+        text = text[: max(0, limit - 3)] + "..."
+    return text
+
+
+def format_number(value):
+    if isinstance(value, float) and value.is_integer():
+        return str(int(value))
+    return str(value)
+
+
+def parse_control_pairs(text):
+    """Split a `key=value` tail into known progress keys.
+
+    Values run to the next known key, so `message=stage one percent=5` keeps
+    the whole message; values may also be single- or double-quoted.
+    """
+    matches = list(PROGRESS_KEY_RE.finditer(text))
+    pairs = []
+    for index, match in enumerate(matches):
+        end = matches[index + 1].start() if index + 1 < len(matches) else len(text)
+        value = text[match.end() : end].strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in ("'", '"'):
+            value = value[1:-1].strip()
+        pairs.append((match.group(1), value))
+    return pairs
+
+
+def format_progress_line(job_id, state):
+    parts = ["progress: job", job_id]
+    percent = state.get("percent")
+    if percent is not None:
+        parts.append(format_number(percent) + "%")
+    current = state.get("current")
+    total = state.get("total")
+    if current is not None:
+        if total is not None:
+            parts.append("%s/%s" % (format_number(current), format_number(total)))
+        else:
+            parts.append(format_number(current))
+    eta = state.get("eta")
+    if eta not in (None, ""):
+        parts.append("eta " + clean_ascii(eta))
+    rate = state.get("rate")
+    if rate not in (None, ""):
+        parts.append("rate " + clean_ascii(rate))
+    message = state.get("message")
+    if message not in (None, ""):
+        parts.append("- " + clean_ascii(message))
+    return " ".join(parts)
+
+
+def write_state(state_dir, state, durable=False):
+    """Atomically replace <stateDir>/<jobID>.json via a same-directory temp file."""
+    state["updatedAt"] = utc_now()
+    target = os.path.join(state_dir, state["jobID"] + ".json")
+    fd, temp_path = tempfile.mkstemp(
+        prefix="." + state["jobID"] + ".", suffix=".tmp", dir=state_dir
+    )
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as handle:
+            json.dump(state, handle, ensure_ascii=True)
+            handle.write("\n")
+            handle.flush()
+            if durable:
+                os.fsync(handle.fileno())
+        os.replace(temp_path, target)
+    except BaseException:
+        try:
+            os.unlink(temp_path)
+        except OSError:
+            pass
+        raise
+
+
+def prune_state(state_dir):
+    """Remove state and leftover temp files older than 24 hours; best effort."""
+    cutoff = time.time() - 24 * 60 * 60
+    try:
+        entries = list(os.scandir(state_dir))
+    except OSError:
+        return
+    for entry in entries:
+        name = entry.name
+        stale_temp = name.startswith(".") and name.endswith(".tmp")
+        if not name.endswith(".json") and not stale_temp:
+            continue
+        try:
+            if entry.is_file() and entry.stat().st_mtime < cutoff:
+                os.unlink(entry.path)
+        except OSError:
+            pass
+
+
+def new_job_id(state_dir):
+    stamp = time.strftime("%Y%m%dT%H%M%S", time.gmtime())
+    while True:
+        job_id = "%s-%d-%s" % (stamp, os.getpid(), secrets.token_hex(3))
+        if not os.path.exists(os.path.join(state_dir, job_id + ".json")):
+            return job_id
+
+
+def build_state(job_id, command_text, pid):
+    now = utc_now()
+    session_id = os.environ.get("OPENCODE_SESSION_ID") or None
+    return {
+        "jobID": job_id,
+        "sessionID": session_id,
+        "command": command_text,
+        "pid": pid,
+        "status": "running",
+        "percent": None,
+        "current": None,
+        "total": None,
+        "eta": None,
+        "rate": None,
+        "message": None,
+        "startedAt": now,
+        "updatedAt": now,
+        "exitCode": None,
+    }
+
+
+class ProgressPrinter:
+    """Throttled stdout progress lines: percent change >= 1 or every 5 seconds."""
+
+    INTERVAL = 5.0
+
+    def __init__(self, job_id):
+        self.job_id = job_id
+        self.last_percent = None
+        self.last_print = time.monotonic()
+
+    def update(self, state):
+        now = time.monotonic()
+        percent = state.get("percent")
+        numeric = isinstance(percent, (int, float)) and not isinstance(percent, bool)
+        due_to_percent = numeric and (
+            self.last_percent is None or abs(percent - self.last_percent) >= 1
+        )
+        due_to_time = (now - self.last_print) >= self.INTERVAL
+        if not due_to_percent and not due_to_time:
+            return
+        emit(format_progress_line(self.job_id, state))
+        self.last_print = now
+        if numeric:
+            self.last_percent = percent
+
+
+def emit(line):
+    sys.stdout.write(line + "\n")
+    sys.stdout.flush()
+
+
+class ProgressStream:
+    """Split child output into logical lines and route progress vs. passthrough."""
+
+    def __init__(self, patterns, state, state_dir, printer):
+        self.patterns = patterns
+        self.state = state
+        self.state_dir = state_dir
+        self.printer = printer
+        self.buffer = bytearray()
+        self.skip_lf = False
+        self.last_suppressed = False
+        self.state_error = False
+
+    def feed(self, chunk):
+        # A CR at the end of the previous chunk already flushed its line; an
+        # LF opening this chunk belongs to that CRLF and must not add a line.
+        if self.skip_lf:
+            if not chunk:
+                return
+            if chunk[:1] == b"\n":
+                chunk = chunk[1:]
+            self.skip_lf = False
+            if not chunk:
+                return
+        self.buffer += chunk
+        data = bytes(self.buffer)
+        start = 0
+        for match in LINE_BREAK_RE.finditer(data):
+            self._flush_line(
+                data[start : match.start()], match.group() != b"\n"
+            )
+            start = match.end()
+        if start:
+            del self.buffer[:start]
+        if data.endswith(b"\r"):
+            self.skip_lf = True
+
+    def close(self):
+        if self.buffer:
+            self._flush_line(bytes(self.buffer), False)
+            self.buffer.clear()
+
+    def _flush_line(self, raw, from_cr):
+        if not raw:
+            if from_cr:
+                return
+            # A bare LF right after a suppressed progress line is the bar's
+            # own terminator, not user output; do not print a blank line.
+            if self.last_suppressed:
+                self.last_suppressed = False
+                return
+            self._passthrough(b"")
+            return
+        text = raw.decode("utf-8", "replace")
+        if self._handle_line(text):
+            self.last_suppressed = True
+            return
+        self.last_suppressed = False
+        self._passthrough(raw)
+
+    def _passthrough(self, raw):
+        sys.stdout.buffer.write(raw + b"\n")
+        sys.stdout.buffer.flush()
+
+    def _handle_line(self, text):
+        stripped = text.strip()
+        if stripped == PROGRESS_PREFIX or (
+            stripped.startswith(PROGRESS_PREFIX)
+            and len(stripped) > len(PROGRESS_PREFIX)
+            and stripped[len(PROGRESS_PREFIX)].isspace()
+        ):
+            rest = stripped[len(PROGRESS_PREFIX) :]
+            changed = False
+            for key, value in parse_control_pairs(rest):
+                if value == "":
+                    continue
+                self._store(key, value)
+                changed = True
+            self._commit(changed)
+            return True
+
+        for pattern in self.patterns:
+            match = pattern.search(text)
+            if match is None:
+                continue
+            changed = False
+            for key, value in match.groupdict().items():
+                if key not in PROGRESS_FIELDS or value is None:
+                    continue
+                value = value.strip()
+                if value == "":
+                    continue
+                self._store(key, value)
+                changed = True
+            self._commit(changed)
+            return True
+        return False
+
+    def _store(self, key, value):
+        if key in NUMERIC_FIELDS:
+            self.state[key] = to_number(value)
+        else:
+            self.state[key] = value
+
+    def _commit(self, changed):
+        if not changed:
+            return
+        try:
+            write_state(self.state_dir, self.state)
+        except OSError as exc:
+            if not self.state_error:
+                self.state_error = True
+                sys.stderr.write(
+                    "opencode-progress: progress state update failed: %s\n" % exc
+                )
+        self.printer.update(self.state)
+
+
+def _set_pty_size(fd):
+    try:
+        import fcntl
+        import struct
+        import termios
+
+        fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", 24, 120, 0, 0))
+    except (ImportError, OSError, ValueError):
+        pass
+
+
+def spawn_pty(cmd):
+    master_fd, slave_fd = pty.openpty()
+    try:
+        _set_pty_size(slave_fd)
+        try:
+            proc = subprocess.Popen(
+                cmd,
+                stdin=None,
+                stdout=slave_fd,
+                stderr=slave_fd,
+                close_fds=True,
+                start_new_session=True,
+            )
+        except BaseException:
+            os.close(master_fd)
+            raise
+    finally:
+        os.close(slave_fd)
+    return proc, master_fd, True
+
+
+def spawn_pipes(cmd):
+    proc = subprocess.Popen(
+        cmd,
+        stdin=None,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        close_fds=True,
+        start_new_session=True,
+    )
+    return proc, proc.stdout.fileno(), False
+
+
+def spawn(cmd, no_pty):
+    if no_pty:
+        return spawn_pipes(cmd)
+    try:
+        return spawn_pty(cmd)
+    except OSError as exc:
+        if isinstance(exc, (FileNotFoundError, PermissionError)):
+            raise
+        if exc.errno == errno.ENOEXEC:
+            raise
+        sys.stderr.write(
+            "opencode-progress: pty setup failed (%s); falling back to pipes\n" % exc
+        )
+        return spawn_pipes(cmd)
+
+
+def terminate(proc):
+    if proc.poll() is not None:
+        return
+    try:
+        pgid = os.getpgid(proc.pid)
+    except OSError:
+        pgid = None
+    try:
+        if pgid is not None:
+            os.killpg(pgid, signal.SIGTERM)
+        else:
+            proc.terminate()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=3)
+        return
+    except subprocess.TimeoutExpired:
+        pass
+    try:
+        if pgid is not None:
+            os.killpg(pgid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except OSError:
+        pass
+    try:
+        proc.wait(timeout=3)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def install_signal_handlers():
+    def _interrupt(signum, frame):
+        raise KeyboardInterrupt
+
+    for signame in ("SIGTERM", "SIGHUP"):
+        signum = getattr(signal, signame, None)
+        if signum is None:
+            continue
+        try:
+            signal.signal(signum, _interrupt)
+        except (OSError, ValueError):
+            pass
+
+
+def run_job(cmd, patterns, no_pty):
+    state_dir = os.path.expanduser(
+        os.environ.get("OPENCODE_PROGRESS_STATE_DIR") or DEFAULT_STATE_DIR
+    )
+    try:
+        os.makedirs(state_dir, exist_ok=True)
+    except OSError as exc:
+        sys.stderr.write(
+            "opencode-progress: cannot create state directory %s: %s\n"
+            % (state_dir, exc)
+        )
+        return 2
+
+    prune_state(state_dir)
+    job_id = new_job_id(state_dir)
+    command_text = shlex.join(cmd)
+
+    try:
+        proc, read_fd, pty_used = spawn(cmd, no_pty)
+    except OSError as exc:
+        sys.stderr.write(
+            "opencode-progress: cannot run %r: %s\n" % (cmd[0], exc)
+        )
+        return 127
+
+    install_signal_handlers()
+    state = build_state(job_id, command_text, proc.pid)
+    try:
+        write_state(state_dir, state, durable=True)
+    except OSError as exc:
+        terminate(proc)
+        sys.stderr.write(
+            "opencode-progress: cannot write state file in %s: %s\n"
+            % (state_dir, exc)
+        )
+        return 2
+
+    emit("progress: job %s started" % job_id)
+    printer = ProgressPrinter(job_id)
+    stream = ProgressStream(patterns, state, state_dir, printer)
+
+    read_error = None
+    try:
+        while True:
+            try:
+                chunk = os.read(read_fd, 65536)
+            except OSError as exc:
+                if exc.errno == errno.EIO:
+                    break
+                read_error = exc
+                terminate(proc)
+                break
+            if not chunk:
+                break
+            stream.feed(chunk)
+    except KeyboardInterrupt:
+        terminate(proc)
+    except BrokenPipeError:
+        terminate(proc)
+        raise
+    finally:
+        stream.close()
+        if pty_used:
+            try:
+                os.close(read_fd)
+            except OSError:
+                pass
+        else:
+            try:
+                proc.stdout.close()
+            except OSError:
+                pass
+
+    if read_error is not None:
+        sys.stderr.write("opencode-progress: read error: %s\n" % read_error)
+
+    exit_code = proc.wait()
+    if exit_code < 0:
+        reported_code = 128 + (-exit_code)
+    else:
+        reported_code = exit_code
+
+    state["status"] = "done" if reported_code == 0 else "failed"
+    state["exitCode"] = reported_code
+    try:
+        write_state(state_dir, state, durable=True)
+    except OSError as exc:
+        sys.stderr.write(
+            "opencode-progress: cannot write final state file: %s\n" % exc
+        )
+
+    emit("progress: job %s done (exit %d)" % (job_id, reported_code))
+    return reported_code
+
+
+def build_parser():
+    parser = argparse.ArgumentParser(
+        prog="opencode-progress",
+        description=(
+            "Run a command, hide its carriage-return progress bars from stdout, "
+            "and publish progress to an atomic JSON state file."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "examples:\n"
+            "  opencode-progress run -- make -j8\n"
+            "  opencode-progress run --pattern 'p=(?P<percent>\\d+)' -- ./job.sh\n"
+            "  opencode-progress run --no-pty -- tar czf out.tgz src\n"
+        ),
+    )
+    subparsers = parser.add_subparsers(dest="command", required=True)
+    run_parser = subparsers.add_parser(
+        "run",
+        help="run a command and report its progress",
+        description="Run CMD, suppress matched progress lines, and publish state.",
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+        epilog=(
+            "patterns may capture named groups: percent, current, total, eta, "
+            "rate, message. Without --pattern a tqdm-style bar line and a bare "
+            "NN%% line are recognized. `::progress key=value` output lines are "
+            "suppressed and merged into the state."
+        ),
+    )
+    run_parser.add_argument(
+        "--pattern",
+        action="append",
+        metavar="REGEX",
+        help="progress line regex; repeat for several (replaces the defaults)",
+    )
+    run_parser.add_argument(
+        "--no-pty",
+        action="store_true",
+        help="use pipes instead of a pty for the child",
+    )
+    run_parser.add_argument(
+        "cmd",
+        nargs=argparse.REMAINDER,
+        metavar="CMD",
+        help="command to run, normally placed after --",
+    )
+    return parser
+
+
+def main(argv=None):
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    patterns = []
+    for source in args.pattern or DEFAULT_PATTERNS:
+        try:
+            patterns.append(re.compile(source))
+        except re.error as exc:
+            sys.stderr.write(
+                "opencode-progress: invalid pattern %r: %s\n" % (source, exc)
+            )
+            return 2
+
+    cmd = list(args.cmd)
+    if cmd and cmd[0] == "--":
+        cmd = cmd[1:]
+    if not cmd:
+        sys.stderr.write(
+            "opencode-progress: run requires a command after --\n"
+        )
+        return 2
+
+    return run_job(cmd, patterns, args.no_pty)
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BrokenPipeError:
+        try:
+            devnull = os.open(os.devnull, os.O_WRONLY)
+            os.dup2(devnull, sys.stdout.fileno())
+        except OSError:
+            pass
+        sys.exit(141)

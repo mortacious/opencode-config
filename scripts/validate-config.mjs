@@ -60,6 +60,7 @@ const CANONICAL_ACTIONS = new Set([
   'kernel_export',
   'steer',
   'report',
+  'progress',
   'advisor_start',
   'advisor_inform',
   '*',

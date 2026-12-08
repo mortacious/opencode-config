@@ -3,7 +3,7 @@
     "node": ">=22.18"
   },
   "scripts": {
-    "test": "node --test plugin-src/shared/test/ plugin-src/fusion-channel/test/ plugin-src/fusion-bootstrap/test/ plugin-src/subagent-cap/test/ plugin-src/profile-switcher/test/ scripts/test/ plugin-src/kernel/test/ plugin-src/advisor-bridge/test/ plugin-src/subagent-view/test/"
+    "test": "node --test plugin-src/shared/test/ plugin-src/fusion-channel/test/ plugin-src/fusion-bootstrap/test/ plugin-src/subagent-cap/test/ plugin-src/profile-switcher/test/ scripts/test/ plugin-src/kernel/test/ plugin-src/advisor-bridge/test/ plugin-src/subagent-view/test/ plugin-src/progress/test/"
   },
   "dependencies": {
     "@opencode-ai/plugin": "1.14.20",

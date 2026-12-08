@@ -279,6 +279,19 @@ else
   echo "OK: subagent-cap plugin deps installed."
 fi
 
+# --- progress plugin package (plugin-src/progress) ---
+# Registered in opencode.jsonc "plugins" as the plain string
+# "./plugin-src/progress". It is a local plugin package with its own
+# dependencies (@opencode/plugin plus the OpenTUI/solid peers for its ./tui
+# entry), resolved from its own node_modules - so it needs its own install step
+# here.
+echo "Installing progress plugin deps (plugin-src/progress)..."
+if ! ( cd "$CONFIG_DIR/plugin-src/progress" && npm install --no-audit --no-fund ); then
+  echo "WARNING: failed to install progress plugin deps; the plugin will not load." >&2
+else
+  echo "OK: progress plugin deps installed."
+fi
+
 # --- kernel plugin package (plugin-src/kernel) ---
 # The kernel tool host/plugin lives in plugin-src/kernel. Its package.json
 # declares runtime dependencies (@opentui/core, @opentui/solid, solid-js) that
@@ -332,6 +345,17 @@ else
   echo "OK: all research-API secret files are populated."
 fi
 
+# --- opencode-progress (progress tool wrapper) ---
+# bin/opencode-progress is the wrapper the progress plugin's tool runs. It
+# lives in this repo (gitignored like the other bin/ artifacts); make it
+# executable and, below, symlink it onto PATH beside opencode-profile.
+PROGRESS_SRC="$CONFIG_DIR/bin/opencode-progress"
+if [ ! -f "$PROGRESS_SRC" ]; then
+  echo "WARNING: bin/opencode-progress missing at $PROGRESS_SRC - the progress tool is unavailable." >&2
+else
+  chmod +x "$PROGRESS_SRC"
+fi
+
 # --- opencode-profile (profile management) ---
 # bin/opencode-profile lives in this repo; symlink it onto PATH so
 # 'opencode-profile' works from anywhere. It only manages profiles - the
@@ -356,6 +380,10 @@ else
       fi
       ln -sf "$PROFILE_SRC" "$candidate/opencode-profile"
       echo "OK: 'opencode-profile' symlinked into $candidate."
+      if [ -f "$PROGRESS_SRC" ]; then
+        ln -sf "$PROGRESS_SRC" "$candidate/opencode-progress"
+        echo "OK: 'opencode-progress' symlinked into $candidate."
+      fi
       break
     fi
   done

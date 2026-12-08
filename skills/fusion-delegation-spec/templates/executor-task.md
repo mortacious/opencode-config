@@ -30,13 +30,13 @@ _Pinned contract, or "none - internal implementation only"._
 
 ## Constraints
 
-<!-- Project conventions to follow, neighboring patterns to mirror, behavior to preserve, and the explicit not-to-do list. -->
+<!-- Project conventions to follow, neighboring patterns to mirror, behavior to preserve, and the explicit not-to-do list. State that long jobs whose output exposes progress run through the `opencode-progress` wrapper with a progress regex and are checked with the `progress` tool, not by sleeping or tailing. -->
 
-_Conventions, preserved behavior, out-of-scope refactors._
+_Conventions, preserved behavior, out-of-scope refactors; long jobs whose output exposes progress run through `opencode-progress` with a progress regex._
 
 ## Verification
 
-<!-- Exact command(s), the directory to run them from, and the expected outcome. Include the project's standard gate even when the change looks small. For commands expected to run longer than about a minute, spec the background: true launch and the completion notification to wait for; never a foreground wait or polling. -->
+<!-- Exact command(s), the directory to run them from, and the expected outcome. Include the project's standard gate even when the change looks small. Long commands are specced as a `background: true` launch plus the completion notification to wait for, never a foreground wait or polling; when the job's output exposes progress, spec `opencode-progress run --pattern '<regex>' -- <cmd>` so progress lands in the `progress` tool. -->
 
 ```bash
 <command>

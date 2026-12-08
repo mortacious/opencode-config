@@ -33,7 +33,8 @@
         "max": 0,
         "profiles": { "cheap-local": 3 }
       }
-    }
+    },
+    "./plugin-src/progress"
   ],
   // lsp: dropped in v2 port - not a documented v2 top-level key
   // Local configuration/state/cache directories under ~ are readable; other
@@ -72,6 +73,8 @@
     // Fusion channel tools: global/session rules evaluate last, so these allows work inside blanket-deny shells; the steer tool itself confines targets to direct children.
     { "action": "steer", "resource": "*", "effect": "allow" },
     { "action": "report", "resource": "*", "effect": "allow" },
+    // Progress tool (plugin-src/progress): same findLast rationale - the allow sits in the last tool-allow position so it outranks agent-level denies.
+    { "action": "progress", "resource": "*", "effect": "allow" },
     // Kernel skill hidden from the catalog while its plugin is disabled (2026-12-07); remove together with the plugin re-enable.
     { "action": "skill", "resource": "kernel", "effect": "deny" }
   ],

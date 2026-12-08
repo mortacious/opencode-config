@@ -224,7 +224,7 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
   const context = props.context;
   const rpc = context.client.rpc(Subagents);
 
-  // Same routing-scope convention as fusion-channel/tui.tsx: the verified
+  // Same routing-scope convention as profile-switcher/tui.tsx: the verified
   // routing key is the x-opencode-directory request header.
   function rpcOptions():
     | { headers: { "x-opencode-directory": string } }

@@ -118,7 +118,7 @@ on the same files - the orchestrator MAY give each track its own isolated git wo
 One concern per task, small enough to finish in a single focused executor session.
 
 - Split the work when it would touch more than ~3 files, produce more than ~3 artifacts, mix unrelated concerns, need more than one session, or carry more than one experiment. One concern per task means one experiment per delegation in scientific work. Send the pieces as separate delegations and track the sequence in the branch plan log, one log step per delegation.
-- A task is too big when you could not meaningfully steer it mid-flight.
+- A task is too big when you could not meaningfully correct it mid-flight.
 - Prefer parallel small tasks over one serial large task whenever the pieces are independent.
 - Size the isolation decision with the batch: a few disjoint-file tasks stay in the main worktree;
   a large or conflict-prone batch is where the orchestrator creates one worktree per track.
@@ -129,9 +129,9 @@ The active profile's `tiers.json` defines the tier names, their models, and a on
 
 Turn count beats token price: a cheap model that needs three rounds costs more wall-clock and more of your context than one pass on the right tier.
 
-## Steering
+## Follow-up
 
-Spawn executor subagents in the background by default, keep the returned session id, and send follow-up corrections as soon as you see drift instead of waiting for the task to finish wrong. Steering is one channel with two entry points: the `steer` tool (target a direct child by session id or agent name; delivery `steer` interrupts now, `queue` waits for its current step) and the typed command `/steer [agent|session-id] <message>`; bare `/steer` opens a picker over the session's direct children (running first), then prompts for the message. If several children match an agent name and more than one is running, the command lists the candidate ids rather than guessing - retarget by id. Every steer is recorded as a `type:"steer"` line in the fusion channel log and surfaced to the orchestrating session as a synthetic aside, so a delivery means that child's instruction set changed. Go foreground (blocking) only when the very next decision cannot be made without the result. Keep your own context lean: raw output and long exploration stay in the child session. Children push discoveries back through the `report` tool (kind `note|question|blocker`), which writes a durable channel-log line and mirrors the message live; a child's blocker you must act on arrives mid-run, not only in its final report.
+Spawn executor subagents in the background by default, keep the returned session id, and send follow-up corrections as soon as you see drift instead of waiting for the task to finish wrong. Follow-up is one channel: call the built-in `subagent` tool again with the child's `sessionID`, plus `agent` and `description` as usual. The message is delivered at the child's next step boundary, so it does not abort in-flight work, and only direct children can be followed up. Go foreground (blocking) only when the very next decision cannot be made without the result. Keep your own context lean: raw output and long exploration stay in the child session. Children push discoveries back through the `report` tool (kind `note|question|blocker`), which writes a durable channel-log line and mirrors the message live; a child's blocker you must act on arrives mid-run, not only in its final report.
 
 ## Common Mistakes
 

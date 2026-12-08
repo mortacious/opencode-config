@@ -36,9 +36,12 @@ This pattern describes this configuration repository and the coding sessions it 
   `skills/`. New agent files, tier entries, and skill directories are picked up automatically, and a
   roster-name literal in code is a bug. Agent and skill names in this and other docs are
   illustrative examples, not a registry.
-- Primaries steer a running child with the `steer` tool (target by session id or agent name);
-  subagents report important mid-task discoveries to the orchestrator with the `report` tool
-  (kind `note|question|blocker`) - the inbox plus live channel in `fusion-channel`.
+- Primaries follow up with a running or finished child through the built-in `subagent` tool:
+  call it again with that child's `sessionID` (plus `agent` and `description`). The follow-up is
+  delivered at the child's next step boundary and does not abort in-flight work; only direct
+  children can be followed up. Subagents report important mid-task discoveries to the orchestrator
+  with the `report` tool (kind `note|question|blocker`) - the durable inbox plus live channel in
+  `fusion-channel`.
 - Permissions are V2 `permissions` arrays only, evaluated findLast (last matching rule wins):
   write the most general rule first and the specific exceptions last, so a deny-list policy reads
   blanket allow -> denies -> re-allows. Canonical action names are

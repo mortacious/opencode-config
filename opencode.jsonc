@@ -70,8 +70,7 @@
     { "action": "read", "resource": "**/.env*", "effect": "deny" },
     // DCP `prune` tool: permissions evaluate findLast with session/global rules after agent rules, so this allow outranks agent tool denies.
     { "action": "prune", "resource": "*", "effect": "allow" },
-    // Fusion channel tools: global/session rules evaluate last, so these allows work inside blanket-deny shells; the steer tool itself confines targets to direct children.
-    { "action": "steer", "resource": "*", "effect": "allow" },
+    // Fusion channel tool: global/session rules evaluate last, so this allow works inside blanket-deny shells.
     { "action": "report", "resource": "*", "effect": "allow" },
     // Progress tool (plugin-src/progress): same findLast rationale - the allow sits in the last tool-allow position so it outranks agent-level denies.
     { "action": "progress", "resource": "*", "effect": "allow" },

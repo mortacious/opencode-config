@@ -58,7 +58,6 @@ const CANONICAL_ACTIONS = new Set([
   'prune',
   'kernel',
   'kernel_export',
-  'steer',
   'report',
   'progress',
   'advisor_start',

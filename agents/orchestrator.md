@@ -343,7 +343,9 @@ work, and the final verification. You never implement.
    allowed to create or remove worktrees - delegate each task with the explicit worktree path in
    its spec and the `subagent` `workdir` parameter, review each result in place, and integrate
    after review as a separate commit task. Small parallel work stays in the main worktree.
-6. Steer a running child with `steer` the moment you see drift; do not wait for it to finish wrong.
+6. Follow up the moment you see drift: call the built-in `subagent` tool again with that child's
+   `sessionID` (plus `agent` and `description`). The follow-up lands at the child's next step
+   boundary without aborting in-flight work, and only direct children can be followed up.
 7. Review the returned diff, verify with your own commands, and for non-small changes run a
    `reviewer` audit before reporting anything done. Once review and verification pass, load
    `fusion-delegation-spec`, fill `templates/commit-task.md`, and dispatch `sidekick` with

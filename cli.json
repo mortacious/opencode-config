@@ -12,5 +12,8 @@
   },
   "scroll": {
     "acceleration": true
+  },
+  "debug": {
+    "turn_tokens": "verbose"
   }
 }

@@ -8,7 +8,13 @@
 // Event shapes (runtime 2.3.2, verified): the session info object resolves as
 // `properties.info ?? data.info ?? data` (the same hedge fusion-audit uses for
 // session.created). The run-state and delete events carry the session id flat
-// (`data.sessionID`, or `properties.sessionID` on legacy shapes).
+// (`data.sessionID`, or `properties.sessionID` on legacy shapes). Shell events
+// carry `data.sessionID` plus the shell record under `data.shell.id`.
+//
+// Status is derived, not stored: a row reports "running" while its session
+// has an active execution OR at least one running background shell, and
+// "idle" only when both are gone. Execution-idle events clear the execution
+// flag alone, so a child waiting on a background job stays visible.
 //
 // Row ordering for list(): direct children of the requested parent only,
 // running first, then startedAt ascending, insertion order on ties.
@@ -41,10 +47,27 @@ export interface SubagentTracker {
   list(parentSessionID: string): SubagentRow[];
 }
 
-interface TrackedRow extends SubagentRow {
+// Internal row state: `status` is not stored - it is derived from the
+// execution flag and the running-shell ids (rowStatus).
+interface TrackedRow {
+  sessionID: string;
   parentSessionID: string;
+  agent: string;
+  title: string;
+  startedAt: string;
+  // True from session.execution.started until the next execution terminal
+  // event (session.idle or a succeeded/failed/interrupted spelling).
+  executionActive: boolean;
+  // Ids of running background shells. Added on session.shell.started, removed
+  // on session.shell.ended; idle events never touch this set.
+  shells: Set<string>;
   // Insertion order: the deterministic tiebreak for equal startedAt values.
   seq: number;
+}
+
+// The derived, exposed status.
+function rowStatus(row: TrackedRow): SubagentStatus {
+  return row.executionActive || row.shells.size > 0 ? "running" : "idle";
 }
 
 const RUNNING_EVENTS = new Set(["session.execution.started"]);
@@ -53,6 +76,8 @@ const RUNNING_EVENTS = new Set(["session.execution.started"]);
 // `session.execution.` prefix; `session.idle` is the plain idle signal. The
 // unprefixed succeeded/failed/interrupted spellings are accepted too so a
 // shape change degrades to "idle" instead of leaving a row running forever.
+// These clear execution activity only - a still-running shell keeps the row
+// "running".
 const IDLE_EVENTS = new Set([
   "session.idle",
   "session.succeeded",
@@ -92,6 +117,22 @@ function sessionIDOf(
   if (data) candidates.push(data.sessionID);
   for (const candidate of candidates) {
     if (typeof candidate === "string" && candidate) return candidate;
+  }
+  return null;
+}
+
+// Shell id of a session.shell.* event: `data.shell.id`, with the
+// `properties.shell.id` legacy nesting as a hedge.
+function shellIDOf(event: Record<string, unknown>): string | null {
+  const data = isRecord(event.data) ? event.data : null;
+  if (data) {
+    const shell = isRecord(data.shell) ? data.shell : null;
+    if (shell && typeof shell.id === "string" && shell.id) return shell.id;
+  }
+  const props = isRecord(event.properties) ? event.properties : null;
+  if (props) {
+    const shell = isRecord(props.shell) ? props.shell : null;
+    if (shell && typeof shell.id === "string" && shell.id) return shell.id;
   }
   return null;
 }
@@ -187,8 +228,9 @@ export function createSubagentTracker(
         parentSessionID: parentID,
         agent,
         title,
-        // A fresh session has not run yet.
-        status: "idle",
+        // A fresh session has not run yet and has no running shells.
+        executionActive: false,
+        shells: new Set(),
         startedAt: startedAtOf(info, event, now),
         seq: seq++,
       });
@@ -201,12 +243,25 @@ export function createSubagentTracker(
       return;
     }
 
+    if (type === "session.shell.started" || type === "session.shell.ended") {
+      const sessionID = sessionIDOf(event, info);
+      if (!sessionID) return;
+      const row = rows.get(sessionID);
+      if (!row) return;
+      const shellID = shellIDOf(event);
+      if (!shellID) return;
+      // An end for an unknown shell id is a harmless no-op.
+      if (type === "session.shell.started") row.shells.add(shellID);
+      else row.shells.delete(shellID);
+      return;
+    }
+
     if (RUNNING_EVENTS.has(type) || IDLE_EVENTS.has(type)) {
       const sessionID = sessionIDOf(event, info);
       if (!sessionID) return;
       const row = rows.get(sessionID);
       if (!row) return;
-      row.status = RUNNING_EVENTS.has(type) ? "running" : "idle";
+      row.executionActive = RUNNING_EVENTS.has(type);
     }
   }
 
@@ -226,7 +281,9 @@ export function createSubagentTracker(
         parentSessionID: parentID,
         agent: typeof row.agent === "string" && row.agent ? row.agent : "unknown",
         title: typeof row.title === "string" ? row.title : "",
-        status: "idle",
+        // Cold start cannot recover running executions or shells.
+        executionActive: false,
+        shells: new Set(),
         startedAt:
           typeof row.startedAt === "string" && row.startedAt
             ? row.startedAt
@@ -243,19 +300,21 @@ export function createSubagentTracker(
       if (row.parentSessionID === parentSessionID) matched.push(row);
     }
     matched.sort((a, b) => {
-      if (a.status !== b.status) return a.status === "running" ? -1 : 1;
+      const aStatus = rowStatus(a);
+      const bStatus = rowStatus(b);
+      if (aStatus !== bStatus) return aStatus === "running" ? -1 : 1;
       const aStart = Date.parse(a.startedAt);
       const bStart = Date.parse(b.startedAt);
       if (aStart !== bStart) return aStart - bStart;
       return a.seq - b.seq;
     });
     // Copies: callers never hold a live reference into the tracker state.
-    return matched.map(({ sessionID, agent, title, status, startedAt }) => ({
-      sessionID,
-      agent,
-      title,
-      status,
-      startedAt,
+    return matched.map((row) => ({
+      sessionID: row.sessionID,
+      agent: row.agent,
+      title: row.title,
+      status: rowStatus(row),
+      startedAt: row.startedAt,
     }));
   }
 

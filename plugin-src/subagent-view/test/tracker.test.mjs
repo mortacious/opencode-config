@@ -41,6 +41,15 @@ function createdFlat(sessionID, parentID, extra = {}) {
   };
 }
 
+// session.shell.*: session id flat, the shell record under data.shell.id.
+function shellStarted(sessionID, shellID) {
+  return { type: "session.shell.started", data: { sessionID, shell: { id: shellID } } };
+}
+
+function shellEnded(sessionID, shellID) {
+  return { type: "session.shell.ended", data: { sessionID, shell: { id: shellID } } };
+}
+
 test("session.created: all observed shapes produce the same row", () => {
   const tracker = makeTracker();
   tracker.handleEvent(
@@ -141,6 +150,85 @@ test("run transitions: terminal execution.* spellings also settle idle", () => {
     tracker.handleEvent({ type, data: { sessionID: id } });
   });
   for (const row of tracker.list("P")) assert.equal(row.status, "idle");
+});
+
+test("shells: a started shell keeps the row running across session.idle", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_shell", "P", { time: { created: 1000 } }));
+  const statusOf = () => tracker.list("P")[0].status;
+
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_shell" } });
+  tracker.handleEvent(shellStarted("ses_shell", "sh_1"));
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_shell" } });
+  assert.equal(statusOf(), "running");
+});
+
+test("shells: an ended shell returns the row to idle", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_shell", "P", { time: { created: 1000 } }));
+  const statusOf = () => tracker.list("P")[0].status;
+
+  tracker.handleEvent(shellStarted("ses_shell", "sh_1"));
+  assert.equal(statusOf(), "running");
+  tracker.handleEvent(shellEnded("ses_shell", "sh_1"));
+  assert.equal(statusOf(), "idle");
+});
+
+test("run transitions: execution idle with no shells is idle", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_plain", "P", { time: { created: 1000 } }));
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_plain" } });
+  assert.equal(tracker.list("P")[0].status, "running");
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_plain" } });
+  assert.equal(tracker.list("P")[0].status, "idle");
+});
+
+test("shells: two shells, one ended stays running until both end", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_two", "P", { time: { created: 1000 } }));
+  tracker.handleEvent(shellStarted("ses_two", "sh_a"));
+  tracker.handleEvent(shellStarted("ses_two", "sh_b"));
+  assert.equal(tracker.list("P")[0].status, "running");
+  tracker.handleEvent(shellEnded("ses_two", "sh_a"));
+  assert.equal(tracker.list("P")[0].status, "running");
+  tracker.handleEvent(shellEnded("ses_two", "sh_b"));
+  assert.equal(tracker.list("P")[0].status, "idle");
+});
+
+test("shells: ending an unknown shell id is a no-op", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_unk", "P", { time: { created: 1000 } }));
+  tracker.handleEvent(shellStarted("ses_unk", "sh_known"));
+  tracker.handleEvent(shellEnded("ses_unk", "sh_other"));
+  assert.equal(tracker.list("P")[0].status, "running");
+});
+
+test("shells: shell events for an untracked session are dropped", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_live", "P", { time: { created: 1000 } }));
+  tracker.handleEvent(shellStarted("ses_ghost", "sh_1"));
+  tracker.handleEvent(shellEnded("ses_ghost", "sh_1"));
+  assert.deepEqual(
+    tracker.list("P").map((row) => row.sessionID),
+    ["ses_live"]
+  );
+  assert.equal(tracker.list("P")[0].status, "idle");
+});
+
+test("run transitions: execution.started -> shell.started -> shell.ended -> idle", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_seq", "P", { time: { created: 1000 } }));
+  const statusOf = () => tracker.list("P")[0].status;
+
+  assert.equal(statusOf(), "idle");
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_seq" } });
+  assert.equal(statusOf(), "running");
+  tracker.handleEvent(shellStarted("ses_seq", "sh_1"));
+  assert.equal(statusOf(), "running");
+  tracker.handleEvent(shellEnded("ses_seq", "sh_1"));
+  assert.equal(statusOf(), "running");
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_seq" } });
+  assert.equal(statusOf(), "idle");
 });
 
 test("session.deleted removes the row; siblings survive", () => {

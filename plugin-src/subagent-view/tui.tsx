@@ -32,14 +32,16 @@
 //     display).
 //
 // Each child renders as two single-line rows in a column box: line 1 is the
-// group marker ("*" running, "-" idle), the bold agent name, and the task
-// label (the child session's title with a leading "@<agent> subagent" prefix
-// stripped, "Child session" when the title is absent or prefix-only); line 2 is
+// group marker ("*" running/waiting, "-" idle), a muted literal "waiting"
+// token for a waiting child, the bold agent name, and the task label (the
+// child session's title with a leading "@<agent> subagent" prefix stripped,
+// "Child session" when the title is absent or prefix-only); line 2 is
 // 3-space indented and carries the model label, the usage figure (percent of
 // the context window when the model's limit is known, otherwise the compact
-// token count - never both), and cost. Running entries come first, then a
-// single blank line between the running and finished groups (none inside a
-// group). All rows truncate to the
+// token count - never both), and cost. Active (running and waiting) entries
+// come first; the done (idle) group stays collapsed behind a "+ N past" control
+// at the active/past boundary and, when expanded ("- hide past"), follows one
+// blank separator line, most recently finished first. All rows truncate to the
 // measured sidebar width and never wrap: the sidebar.content slot is 37
 // columns in v2.3.2 (42 minus the 2+2 padding, plus the inner paddingRight 1)
 // and carries no width prop, so the root box's ref reads its layout-resolved
@@ -106,6 +108,12 @@ import {
   type SubagentRow,
   type SubagentsListResult,
 } from "./rpc.js";
+import {
+  contentLines,
+  pastLabel,
+  splitRows,
+  viewportLines,
+} from "./rows.js";
 
 function errorText(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -236,11 +244,12 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     };
   }
 
-  // Section collapse state, persisted (mirrors the built-in MCP sidebar
-  // section's context.storage.store("view", ...) call shape). Sections with
-  // <= 2 children are never collapsible and show no arrow.
+  // Section state, persisted (mirrors the built-in MCP sidebar section's
+  // context.storage.store("view", ...) call shape): `open` collapses the whole
+  // section, `showPast` expands the done children behind the in-list control.
+  // Sections with <= 2 children are never collapsible and show no arrow.
   const [view, updateView] = context.storage.store("view", {
-    initial: { open: true },
+    initial: { open: true, showPast: false },
   });
   // Tracked child rows from the subagents.list RPC (the server half is the
   // single source; this plugin never scans the session store). Refreshed on
@@ -540,23 +549,27 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
   }
 
   // Two single-line rows per child, rendered as a run of entries:
-  //   line 1: status bullet ("*" running, "-" idle), bold agent, task label,
+  //   line 1: status bullet ("*" running/waiting, "-" idle), the muted
+  //           "waiting" token for a waiting child, bold agent, task label,
   //           one gap column between each
   //   line 2: 3-space indent, model, usage (percent-of-context, or the token
   //           count when the limit is unknown), cost
   // Every text is cut to the measured sidebar width and never wraps. Line 1's
   // task label gets the width left after the 1-column bullet, its gap, the
-  // agent name, and the agent-to-label gap, so the label carries the ellipsis
-  // when space runs out. Line 2 caps the model label first, so the usage and
-  // cost columns stay visible on a narrow sidebar.
+  // waiting token and its gap when present, the agent name, and the
+  // agent-to-label gap, so the label carries the ellipsis when space runs out.
+  // Line 2 caps the model label first, so the usage and cost columns stay
+  // visible on a narrow sidebar.
   function linesFor(row: SubagentRow): {
     bullet: string;
+    waiting: boolean;
     agent: string;
     title: string;
     line2: string;
     running: boolean;
   } {
     const running = row.status === "running";
+    const waiting = row.status === "waiting";
     const id = row.sessionID;
     const liveEntry = live().get(id);
     const detail = sessionInfo().get(id);
@@ -576,10 +589,14 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     // Stage 1 of line 2: the model label may take at most ~45% of the width,
     // so the usage and cost columns survive.
     const modelMax = Math.max(10, Math.floor(width() * 0.45));
-    const bullet = running ? "*" : "-";
+    const bullet = running || waiting ? "*" : "-";
+    // A waiting child keeps the running bullet and carries a literal token
+    // between the bullet and the agent name: 7 columns plus its gap column come
+    // out of the task label's width.
+    const markerWidth = waiting ? 8 : 0;
     const title = truncate(
       taskLabel(row),
-      Math.max(0, max - agent.length - 3)
+      Math.max(0, max - agent.length - 3 - markerWidth)
     );
     const line2 = truncate(
       "   " +
@@ -592,6 +609,7 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     );
     return {
       bullet,
+      waiting,
       agent,
       title,
       line2,
@@ -599,22 +617,28 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     };
   }
 
-  // Running entries first (rows() is already ordered running-first by the
-  // server), then exactly one blank spacer line between the two groups when
-  // both exist.
-  const runningChildren = createMemo<SubagentRow[]>(() =>
-    children().filter((row) => row.status === "running")
-  );
-  const finishedChildren = createMemo<SubagentRow[]>(() =>
-    children().filter((row) => row.status !== "running")
-  );
+  // Active entries first (running, then waiting), then the done group; rows()
+  // is already ordered by the server, so this stable split never re-sorts and
+  // the done rows stay most recently finished first.
+  const split = createMemo(() => splitRows(children()));
+  const activeRows = createMemo<SubagentRow[]>(() => split().active);
+  const pastRows = createMemo<SubagentRow[]>(() => split().past);
+  const activeCount = () => activeRows().length;
+  const pastCount = () => pastRows().length;
+  const totalCount = () => children().length;
 
   // One entry block: no margin of its own (the only gap is the single spacer
-  // between the running and finished groups). A child/subagent session is not
+  // between the active and past groups). A child/subagent session is not
   // tab-openable (tabs are root-session tabs only), so a click navigates instead;
   // best-effort and silent.
   function entry(info: SubagentRow) {
     const row = createMemo(() => linesFor(info));
+    // Active rows (running and waiting) use the base text color; the waiting
+    // token itself stays muted, and idle rows are muted throughout.
+    const fg = () =>
+      row().running || row().waiting
+        ? context.theme.text.base
+        : context.theme.text.muted;
     return (
       <box
         flexDirection="column"
@@ -630,37 +654,18 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
         }}
       >
         <box flexDirection="row" gap={1}>
-          <text
-            fg={
-              row().running
-                ? context.theme.text.base
-                : context.theme.text.muted
-            }
-            wrapMode="none"
-            truncate
-          >
+          <text fg={fg()} wrapMode="none" truncate>
             {row().bullet}
           </text>
-          <text
-            fg={
-              row().running
-                ? context.theme.text.base
-                : context.theme.text.muted
-            }
-            wrapMode="none"
-            truncate
-          >
+          <Show when={row().waiting}>
+            <text fg={context.theme.text.muted} wrapMode="none" truncate>
+              waiting
+            </text>
+          </Show>
+          <text fg={fg()} wrapMode="none" truncate>
             <b>{row().agent}</b>
           </text>
-          <text
-            fg={
-              row().running
-                ? context.theme.text.base
-                : context.theme.text.muted
-            }
-            wrapMode="none"
-            truncate
-          >
+          <text fg={fg()} wrapMode="none" truncate>
             {row().title}
           </text>
         </box>
@@ -671,27 +676,32 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     );
   }
 
-  // Height cap for the inner list. Derived from the terminal, not from this
-  // box (whose height is whatever it laid out to), so the cap does not chase
-  // itself. 3 to 10 rows of the terminal's 30%, and each row is two text lines.
-  const cap = () => {
-    const terminalHeight = context.renderer?.terminalHeight ?? 40;
-    const visibleRows = Math.max(
-      3,
-      Math.min(10, Math.floor(terminalHeight * 0.3)),
-    );
-    return visibleRows * 2;
-  };
+  // Rendered content height and capped viewport, from the pure helpers in
+  // rows.ts. Collapsed shows the active rows plus the control line and caps at
+  // 3 to 10 two-line rows (30% of the terminal); expanded adds the separator
+  // and the past rows and may grow to 60% of the terminal, never shrinking
+  // below the collapsed viewport. The height is derived from the terminal, not
+  // from this box (whose height is whatever it laid out to), so the cap does
+  // not chase itself. The scrollbar is the built-in vertical one, which the
+  // scrollbox shows only while the content is taller than the viewport.
+  const terminalHeight = () => context.renderer?.terminalHeight ?? 40;
+  const contentHeight = () =>
+    contentLines(activeCount(), pastCount(), view.showPast);
+  const viewportHeight = () =>
+    viewportLines(contentHeight(), view.showPast, terminalHeight());
 
-  // Every child is rendered, but only the list scrolls: the rows sit inside a
-  // bounded inner scrollbox (about 30% of the terminal, 3 to 10 rows) so the
-  // outer sidebar keeps its own height instead of growing with the child
-  // count. The header stays fixed above the list. The inner box is not
-  // focusable, so focus stays with the outer sidebar and its j/k keys, and a
-  // wheel event is stopped only while the inner list still has room to move;
-  // at the top and bottom edges the outer sidebar scrolls instead.
+  // Every child is rendered, but only the row list scrolls: the rows and the
+  // past control sit inside a bounded inner scrollbox (30% of the terminal
+  // collapsed, up to 60% expanded) so the outer sidebar keeps its own height
+  // instead of growing with the child count. The header stays fixed outside
+  // the scrollbox. The inner box is not focusable, so focus stays with
+  // the outer sidebar and its j/k keys, and a wheel event is stopped only while
+  // the inner list still has room to move; at the top and bottom edges the
+  // outer sidebar scrolls instead. The scrollbar is the built-in vertical one:
+  // it stays hidden while scrollSize <= viewportSize (the overflow-only case)
+  // and is pinned to one thin column; no numeric indicator is drawn.
   return (
-    <Show when={children().length > 0}>
+    <Show when={totalCount() > 0}>
       <box
         ref={(el) => {
           rootBox = el;
@@ -708,28 +718,28 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
           flexDirection="row"
           gap={1}
           onMouseDown={() => {
-            if (children().length <= 2) return;
+            if (totalCount() <= 2) return;
             void updateView((draft) => {
               draft.open = !draft.open;
             });
           }}
         >
-          <Show when={children().length > 2}>
+          <Show when={totalCount() > 2}>
             <text fg={context.theme.text.base} wrapMode="none" truncate>
               {view.open ? "\u25bc" : "\u25b6"}
             </text>
           </Show>
           <text fg={context.theme.text.base} wrapMode="none" truncate>
-            <b>{"Subagents (" + children().length + ")"}</b>
+            <b>{"Subagents (" + activeCount() + ")"}</b>
           </text>
         </box>
-        <Show when={children().length <= 2 || view.open}>
+        <Show when={totalCount() <= 2 || view.open}>
           <scrollbox
-            maxHeight={cap()}
+            maxHeight={viewportHeight()}
             scrollY
             scrollX={false}
             focusable={false}
-            scrollbarOptions={{ visible: false }}
+            scrollbarOptions={{ showArrows: false, width: 1 }}
             onMouseScroll={function (event) {
               if (event.type !== "scroll") return;
               const room = this.scrollHeight - this.viewport.height;
@@ -743,15 +753,31 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
               }
             }}
           >
-            <For each={runningChildren()}>{(info) => entry(info)}</For>
-            <Show
-              when={
-                runningChildren().length > 0 && finishedChildren().length > 0
-              }
-            >
-              <box height={1} />
+            <For each={activeRows()}>{(info) => entry(info)}</For>
+            <Show when={pastCount() > 0}>
+              <box
+                flexDirection="row"
+                onMouseDown={(event) => {
+                  // The control sits between the two row groups inside the
+                  // scrollbox, so it only toggles the past group: it never
+                  // navigates to a row and never collapses the section.
+                  event.stopPropagation();
+                  void updateView((draft) => {
+                    draft.showPast = !draft.showPast;
+                  });
+                }}
+              >
+                <text fg={context.theme.text.muted} wrapMode="none" truncate>
+                  {view.showPast ? "- hide past" : pastLabel(pastCount())}
+                </text>
+              </box>
             </Show>
-            <For each={finishedChildren()}>{(info) => entry(info)}</For>
+            <Show when={view.showPast}>
+              <Show when={pastCount() > 0}>
+                <box height={1} />
+              </Show>
+              <For each={pastRows()}>{(info) => entry(info)}</For>
+            </Show>
           </scrollbox>
         </Show>
       </box>

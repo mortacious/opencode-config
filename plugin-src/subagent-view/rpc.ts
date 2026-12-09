@@ -2,9 +2,10 @@
 // server plugin (index.ts) and consumed by the TUI sidebar (tui.tsx).
 //
 // Methods:
-//  - list: the tracked active child rows of one parent session, direct
-//    children only, running first, then by start time. The server is the
-//    single source: the TUI never scans sessions itself.
+//  - list: the tracked child rows of one parent session, direct
+//    children only, running first, then waiting, then idle; idle rows carry
+//    their finishedAt. The server is the single source: the TUI never scans
+//    sessions itself.
 //
 // Schema format: JSON Schema (no validator dependency), per the installed
 // @opencode/plugin/rpc typings (both `methods` and `events` are required on
@@ -47,8 +48,11 @@ export const Subagents = Rpc.define({
                 sessionID: { type: "string" },
                 agent: { type: "string" },
                 title: { type: "string" },
-                status: { type: "string", enum: ["running", "idle"] },
+                status: { type: "string", enum: ["running", "waiting", "idle"] },
                 startedAt: { type: "string" },
+                // Epoch ms of the last transition into idle; absent while
+                // running/waiting and for rows that never ran.
+                finishedAt: { type: "number" },
               },
               required: ["sessionID", "agent", "title", "status", "startedAt"],
               additionalProperties: false,

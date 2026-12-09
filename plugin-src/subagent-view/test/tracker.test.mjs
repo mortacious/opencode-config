@@ -13,6 +13,17 @@ import { createSubagentTracker, subagentRowFromSession } from "../tracker.ts";
 const FIXED_ISO = "2026-01-01T00:00:00.000Z";
 const fixedNow = () => new Date(FIXED_ISO);
 
+// Controllable clock for finishedAt transitions.
+function makeClock(startMs = 0) {
+  let current = startMs;
+  return {
+    now: () => new Date(current),
+    set: (ms) => {
+      current = ms;
+    },
+  };
+}
+
 function makeTracker() {
   return createSubagentTracker({ now: fixedNow });
 }
@@ -64,11 +75,11 @@ test("session.created: all observed shapes produce the same row", () => {
 
   assert.deepEqual(tracker.list("P"), [
     {
-      sessionID: "ses_a",
-      agent: "analyst",
-      title: "find X",
+      sessionID: "ses_c",
+      agent: "unknown",
+      title: "",
       status: "idle",
-      startedAt: "1970-01-01T00:00:01.000Z",
+      startedAt: "1970-01-01T00:00:03.000Z",
     },
     {
       sessionID: "ses_b",
@@ -78,11 +89,11 @@ test("session.created: all observed shapes produce the same row", () => {
       startedAt: "1970-01-01T00:00:02.000Z",
     },
     {
-      sessionID: "ses_c",
-      agent: "unknown",
-      title: "",
+      sessionID: "ses_a",
+      agent: "analyst",
+      title: "find X",
       status: "idle",
-      startedAt: "1970-01-01T00:00:03.000Z",
+      startedAt: "1970-01-01T00:00:01.000Z",
     },
   ]);
 });
@@ -152,15 +163,16 @@ test("run transitions: terminal execution.* spellings also settle idle", () => {
   for (const row of tracker.list("P")) assert.equal(row.status, "idle");
 });
 
-test("shells: a started shell keeps the row running across session.idle", () => {
+test("shells: a started shell turns an idle execution into waiting", () => {
   const tracker = makeTracker();
   tracker.handleEvent(createdProps("ses_shell", "P", { time: { created: 1000 } }));
   const statusOf = () => tracker.list("P")[0].status;
 
   tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_shell" } });
   tracker.handleEvent(shellStarted("ses_shell", "sh_1"));
-  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_shell" } });
   assert.equal(statusOf(), "running");
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_shell" } });
+  assert.equal(statusOf(), "waiting");
 });
 
 test("shells: an ended shell returns the row to idle", () => {
@@ -169,7 +181,7 @@ test("shells: an ended shell returns the row to idle", () => {
   const statusOf = () => tracker.list("P")[0].status;
 
   tracker.handleEvent(shellStarted("ses_shell", "sh_1"));
-  assert.equal(statusOf(), "running");
+  assert.equal(statusOf(), "waiting");
   tracker.handleEvent(shellEnded("ses_shell", "sh_1"));
   assert.equal(statusOf(), "idle");
 });
@@ -183,14 +195,14 @@ test("run transitions: execution idle with no shells is idle", () => {
   assert.equal(tracker.list("P")[0].status, "idle");
 });
 
-test("shells: two shells, one ended stays running until both end", () => {
+test("shells: two shells, one ended stays waiting until both end", () => {
   const tracker = makeTracker();
   tracker.handleEvent(createdProps("ses_two", "P", { time: { created: 1000 } }));
   tracker.handleEvent(shellStarted("ses_two", "sh_a"));
   tracker.handleEvent(shellStarted("ses_two", "sh_b"));
-  assert.equal(tracker.list("P")[0].status, "running");
+  assert.equal(tracker.list("P")[0].status, "waiting");
   tracker.handleEvent(shellEnded("ses_two", "sh_a"));
-  assert.equal(tracker.list("P")[0].status, "running");
+  assert.equal(tracker.list("P")[0].status, "waiting");
   tracker.handleEvent(shellEnded("ses_two", "sh_b"));
   assert.equal(tracker.list("P")[0].status, "idle");
 });
@@ -200,7 +212,7 @@ test("shells: ending an unknown shell id is a no-op", () => {
   tracker.handleEvent(createdProps("ses_unk", "P", { time: { created: 1000 } }));
   tracker.handleEvent(shellStarted("ses_unk", "sh_known"));
   tracker.handleEvent(shellEnded("ses_unk", "sh_other"));
-  assert.equal(tracker.list("P")[0].status, "running");
+  assert.equal(tracker.list("P")[0].status, "waiting");
 });
 
 test("shells: shell events for an untracked session are dropped", () => {
@@ -248,7 +260,7 @@ test("session.deleted removes the row; siblings survive", () => {
   );
 });
 
-test("list: direct children only, running first, then startedAt ascending", () => {
+test("list: direct children only, running first, then idle by newest start", () => {
   const tracker = makeTracker();
   tracker.handleEvent(createdProps("ses_idle_late", "P", { time: { created: 3000 } }));
   tracker.handleEvent(createdProps("ses_idle_early", "P", { time: { created: 1000 } }));
@@ -264,8 +276,8 @@ test("list: direct children only, running first, then startedAt ascending", () =
     [
       ["ses_run_early", "running"],
       ["ses_run_late", "running"],
-      ["ses_idle_early", "idle"],
       ["ses_idle_late", "idle"],
+      ["ses_idle_early", "idle"],
     ]
   );
   assert.deepEqual(
@@ -313,9 +325,11 @@ test("startedAt: session time.created, then event created, then the clock", () =
   tracker.handleEvent(createdProps("ses_now", "P"));
 
   const rows = tracker.list("P");
-  assert.equal(rows[0].startedAt, new Date(1234).toISOString());
-  assert.equal(rows[1].startedAt, new Date(5678).toISOString());
-  assert.equal(rows[2].startedAt, FIXED_ISO);
+  const startedAtOf = (sessionID) =>
+    rows.find((row) => row.sessionID === sessionID).startedAt;
+  assert.equal(startedAtOf("ses_time"), new Date(1234).toISOString());
+  assert.equal(startedAtOf("ses_event"), new Date(5678).toISOString());
+  assert.equal(startedAtOf("ses_now"), FIXED_ISO);
 });
 
 test("malformed events never throw and never mutate state", () => {
@@ -432,7 +446,7 @@ test("seed: repeated seeds never multiply or reorder rows", () => {
   assert.equal(rows[0].title, "");
 });
 
-test("seed: seeded rows order with event rows, running first then startedAt", () => {
+test("seed: seeded rows order with event rows, running first then idle newest start", () => {
   const tracker = makeTracker();
   tracker.handleEvent(createdProps("ses_event_idle", "P", { time: { created: 5000 } }));
   tracker.seed([
@@ -459,8 +473,8 @@ test("seed: seeded rows order with event rows, running first then startedAt", ()
     tracker.list("P").map((row) => [row.sessionID, row.status]),
     [
       ["ses_event_idle", "running"],
-      ["ses_seed_early", "idle"],
       ["ses_seed_late", "idle"],
+      ["ses_seed_early", "idle"],
     ]
   );
 });
@@ -511,4 +525,152 @@ test("event on a seeded row updates its status", () => {
   assert.equal(tracker.list("P")[0].status, "running");
   tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_seeded" } });
   assert.equal(tracker.list("P")[0].status, "idle");
+});
+
+test("noteIdle: background work makes a non-running row waiting", () => {
+  const clock = makeClock(1000);
+  const tracker = createSubagentTracker({ now: clock.now });
+  tracker.handleEvent(createdProps("ses_bg", "P", { time: { created: 500 } }));
+  const row = () => tracker.list("P")[0];
+
+  // Unknown ids and an empty report on a never-run row change nothing.
+  tracker.noteIdle("ses_unknown", true);
+  tracker.noteIdle("ses_bg", false);
+  assert.equal(row().status, "idle");
+  assert.equal(row().finishedAt, undefined);
+
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_bg" } });
+  tracker.noteIdle("ses_bg", true);
+  assert.equal(row().status, "running");
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_bg" } });
+  assert.equal(row().status, "waiting");
+  assert.equal(row().finishedAt, undefined);
+
+  tracker.noteIdle("ses_bg", false);
+  assert.equal(row().status, "idle");
+  assert.equal(row().finishedAt, 1000);
+});
+
+test("finishedAt: stamped once per idle transition, cleared on re-run", () => {
+  const clock = makeClock(1000);
+  const tracker = createSubagentTracker({ now: clock.now });
+  tracker.handleEvent(createdProps("ses_fin", "P", { time: { created: 500 } }));
+  const row = () => tracker.list("P")[0];
+
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_fin" } });
+  clock.set(2000);
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_fin" } });
+  assert.equal(row().status, "idle");
+  assert.equal(row().finishedAt, 2000);
+
+  // A second idle-family event does not restamp.
+  clock.set(3000);
+  tracker.handleEvent({ type: "session.execution.succeeded", data: { sessionID: "ses_fin" } });
+  assert.equal(row().finishedAt, 2000);
+
+  // Re-running clears the stamp; so does going waiting.
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_fin" } });
+  assert.equal(row().finishedAt, undefined);
+  tracker.noteIdle("ses_fin", true);
+  assert.equal(row().status, "running");
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_fin" } });
+  assert.equal(row().status, "waiting");
+  assert.equal(row().finishedAt, undefined);
+
+  clock.set(5000);
+  tracker.noteIdle("ses_fin", false);
+  assert.equal(row().status, "idle");
+  assert.equal(row().finishedAt, 5000);
+});
+
+test("finishedAt: absent on created and seeded rows that never ran", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_new", "P", { time: { created: 500 } }));
+  tracker.seed([
+    {
+      sessionID: "ses_seed",
+      parentID: "P",
+      agent: "unknown",
+      title: "",
+      status: "idle",
+      startedAt: FIXED_ISO,
+    },
+  ]);
+  for (const row of tracker.list("P")) {
+    assert.equal(Object.prototype.hasOwnProperty.call(row, "finishedAt"), false);
+  }
+});
+
+test("list: running, then waiting, then idle by finishedAt descending", () => {
+  const clock = makeClock(1000);
+  const tracker = createSubagentTracker({ now: clock.now });
+  tracker.handleEvent(createdProps("ses_idle_old", "P", { time: { created: 500 } }));
+  tracker.handleEvent(createdProps("ses_idle_new", "P", { time: { created: 700 } }));
+  tracker.handleEvent(createdProps("ses_wait_late", "P", { time: { created: 900 } }));
+  tracker.handleEvent(createdProps("ses_wait_early", "P", { time: { created: 800 } }));
+  tracker.handleEvent(createdProps("ses_run_late", "P", { time: { created: 1100 } }));
+  tracker.handleEvent(createdProps("ses_run_early", "P", { time: { created: 1000 } }));
+
+  // The later finish orders first even though that row started earlier.
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_idle_new" } });
+  clock.set(2000);
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_idle_new" } });
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_idle_old" } });
+  clock.set(3000);
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_idle_old" } });
+
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_wait_late" } });
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_wait_early" } });
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_wait_late" } });
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_wait_early" } });
+  tracker.noteIdle("ses_wait_late", true);
+  tracker.noteIdle("ses_wait_early", true);
+
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_run_late" } });
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_run_early" } });
+
+  assert.deepEqual(
+    tracker.list("P").map((row) => [row.sessionID, row.status]),
+    [
+      ["ses_run_early", "running"],
+      ["ses_run_late", "running"],
+      ["ses_wait_early", "waiting"],
+      ["ses_wait_late", "waiting"],
+      ["ses_idle_old", "idle"],
+      ["ses_idle_new", "idle"],
+    ]
+  );
+});
+
+test("list: idle rows fall back to startedAt descending without a finish stamp", () => {
+  const clock = makeClock(1000);
+  const tracker = createSubagentTracker({ now: clock.now });
+  tracker.seed([
+    {
+      sessionID: "ses_seed_early",
+      parentID: "P",
+      agent: "unknown",
+      title: "",
+      status: "idle",
+      startedAt: "1970-01-01T00:00:01.000Z",
+    },
+    {
+      sessionID: "ses_seed_late",
+      parentID: "P",
+      agent: "unknown",
+      title: "",
+      status: "idle",
+      startedAt: "1970-01-01T00:00:03.000Z",
+    },
+  ]);
+  tracker.handleEvent(createdProps("ses_ran", "P", { time: { created: 5000 } }));
+  tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_ran" } });
+  clock.set(2500);
+  tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_ran" } });
+
+  // The stamped row leads; never-run seeds order newest start first.
+  assert.deepEqual(
+    tracker.list("P").map((row) => row.sessionID),
+    ["ses_ran", "ses_seed_late", "ses_seed_early"]
+  );
 });

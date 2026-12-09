@@ -12,16 +12,26 @@
 // carry `data.sessionID` plus the shell record under `data.shell.id`.
 //
 // Status is derived, not stored: a row reports "running" while its session
-// has an active execution OR at least one running background shell, and
-// "idle" only when both are gone. Execution-idle events clear the execution
-// flag alone, so a child waiting on a background job stays visible.
+// has an active execution, "waiting" when no execution runs but the last
+// experimental.idle report carried background work or a tracked shell is
+// still open, and "idle" otherwise. Execution-idle events clear the
+// execution flag alone, so a child waiting on a background job stays visible.
+// The runtime's experimental.idle session hook (2.3.2) feeds the waiting flag
+// through noteIdle(); the hook's background entries are only counted, never
+// applied as ids - the shell set stays event-fed.
+//
+// A row that becomes idle stamps finishedAt once (epoch ms) and entering
+// running or waiting clears it; rows that start idle (created or seeded) never
+// get one.
 //
 // Row ordering for list(): direct children of the requested parent only,
-// running first, then startedAt ascending, insertion order on ties.
+// running first, then waiting, then idle. Idle rows order by finishedAt
+// descending with startedAt descending as fallback; running and waiting rows
+// order by startedAt ascending. Insertion order breaks exact ties.
 //
 // All files ASCII only.
 
-export type SubagentStatus = "running" | "idle";
+export type SubagentStatus = "running" | "waiting" | "idle";
 
 export interface SubagentRow {
   sessionID: string;
@@ -29,6 +39,8 @@ export interface SubagentRow {
   title: string;
   status: SubagentStatus;
   startedAt: string;
+  // Epoch ms of the last transition into idle; absent for rows that never ran.
+  finishedAt?: number;
 }
 
 export interface SubagentTrackerOptions {
@@ -45,10 +57,13 @@ export interface SubagentTracker {
   handleEvent(event: unknown): void;
   seed(rows: SubagentSeedRow[]): void;
   list(parentSessionID: string): SubagentRow[];
+  // Feed the runtime's experimental.idle report for one session: the row is
+  // waiting while the report carries background work. Unknown ids are no-ops.
+  noteIdle(sessionID: string, hasBackground: boolean): void;
 }
 
 // Internal row state: `status` is not stored - it is derived from the
-// execution flag and the running-shell ids (rowStatus).
+// execution flag, the waiting flag, and the running-shell ids (rowStatus).
 interface TrackedRow {
   sessionID: string;
   parentSessionID: string;
@@ -58,16 +73,50 @@ interface TrackedRow {
   // True from session.execution.started until the next execution terminal
   // event (session.idle or a succeeded/failed/interrupted spelling).
   executionActive: boolean;
+  // Last experimental.idle report carried background work still running.
+  // Execution start clears it; the next report overwrites it.
+  waiting: boolean;
   // Ids of running background shells. Added on session.shell.started, removed
   // on session.shell.ended; idle events never touch this set.
   shells: Set<string>;
+  // Epoch ms of the last transition into idle; null while running/waiting and
+  // for rows that started idle.
+  finishedAt: number | null;
+  // True while the row is already settled in idle, so a repeated settle does
+  // not restamp finishedAt.
+  wasIdle: boolean;
   // Insertion order: the deterministic tiebreak for equal startedAt values.
   seq: number;
 }
 
 // The derived, exposed status.
 function rowStatus(row: TrackedRow): SubagentStatus {
-  return row.executionActive || row.shells.size > 0 ? "running" : "idle";
+  if (row.executionActive) return "running";
+  if (row.waiting || row.shells.size > 0) return "waiting";
+  return "idle";
+}
+
+// list() group order: running, then waiting, then idle.
+const STATUS_ORDER: Record<SubagentStatus, number> = {
+  running: 0,
+  waiting: 1,
+  idle: 2,
+};
+
+// Refresh finishedAt after a state change: the first transition into idle
+// stamps it, running or waiting clears it. A row that started idle keeps no
+// stamp until it runs and settles again.
+function settleStatus(row: TrackedRow, now: () => Date): void {
+  const status = rowStatus(row);
+  if (status === "idle") {
+    if (!row.wasIdle) {
+      row.finishedAt = now().getTime();
+      row.wasIdle = true;
+    }
+    return;
+  }
+  row.wasIdle = false;
+  row.finishedAt = null;
 }
 
 const RUNNING_EVENTS = new Set(["session.execution.started"]);
@@ -77,7 +126,7 @@ const RUNNING_EVENTS = new Set(["session.execution.started"]);
 // unprefixed succeeded/failed/interrupted spellings are accepted too so a
 // shape change degrades to "idle" instead of leaving a row running forever.
 // These clear execution activity only - a still-running shell keeps the row
-// "running".
+// "waiting".
 const IDLE_EVENTS = new Set([
   "session.idle",
   "session.succeeded",
@@ -230,7 +279,10 @@ export function createSubagentTracker(
         title,
         // A fresh session has not run yet and has no running shells.
         executionActive: false,
+        waiting: false,
         shells: new Set(),
+        finishedAt: null,
+        wasIdle: true,
         startedAt: startedAtOf(info, event, now),
         seq: seq++,
       });
@@ -253,6 +305,7 @@ export function createSubagentTracker(
       // An end for an unknown shell id is a harmless no-op.
       if (type === "session.shell.started") row.shells.add(shellID);
       else row.shells.delete(shellID);
+      settleStatus(row, now);
       return;
     }
 
@@ -261,7 +314,14 @@ export function createSubagentTracker(
       if (!sessionID) return;
       const row = rows.get(sessionID);
       if (!row) return;
-      row.executionActive = RUNNING_EVENTS.has(type);
+      if (RUNNING_EVENTS.has(type)) {
+        // A new execution supersedes any waiting report or idle stamp.
+        row.executionActive = true;
+        row.waiting = false;
+      } else {
+        row.executionActive = false;
+      }
+      settleStatus(row, now);
     }
   }
 
@@ -283,7 +343,10 @@ export function createSubagentTracker(
         title: typeof row.title === "string" ? row.title : "",
         // Cold start cannot recover running executions or shells.
         executionActive: false,
+        waiting: false,
         shells: new Set(),
+        finishedAt: null,
+        wasIdle: true,
         startedAt:
           typeof row.startedAt === "string" && row.startedAt
             ? row.startedAt
@@ -291,6 +354,16 @@ export function createSubagentTracker(
         seq: seq++,
       });
     }
+  }
+
+  // The runtime's experimental.idle hook report: a non-empty background list
+  // makes a not-running row waiting; an empty one lets it settle idle.
+  function noteIdle(sessionID: string, hasBackground: boolean): void {
+    if (typeof sessionID !== "string" || !sessionID) return;
+    const row = rows.get(sessionID);
+    if (!row) return;
+    row.waiting = hasBackground === true;
+    settleStatus(row, now);
   }
 
   function list(parentSessionID: string): SubagentRow[] {
@@ -302,21 +375,38 @@ export function createSubagentTracker(
     matched.sort((a, b) => {
       const aStatus = rowStatus(a);
       const bStatus = rowStatus(b);
-      if (aStatus !== bStatus) return aStatus === "running" ? -1 : 1;
+      if (aStatus !== bStatus) return STATUS_ORDER[aStatus] - STATUS_ORDER[bStatus];
       const aStart = Date.parse(a.startedAt);
       const bStart = Date.parse(b.startedAt);
+      if (aStatus === "idle") {
+        // Most recent finish first; never-finished rows fall back to start
+        // time descending behind the stamped ones.
+        const aFinish = a.finishedAt;
+        const bFinish = b.finishedAt;
+        if (aFinish !== bFinish) {
+          if (aFinish === null) return 1;
+          if (bFinish === null) return -1;
+          return bFinish - aFinish;
+        }
+        if (aStart !== bStart) return bStart - aStart;
+        return a.seq - b.seq;
+      }
       if (aStart !== bStart) return aStart - bStart;
       return a.seq - b.seq;
     });
     // Copies: callers never hold a live reference into the tracker state.
-    return matched.map((row) => ({
-      sessionID: row.sessionID,
-      agent: row.agent,
-      title: row.title,
-      status: rowStatus(row),
-      startedAt: row.startedAt,
-    }));
+    return matched.map((row) => {
+      const view: SubagentRow = {
+        sessionID: row.sessionID,
+        agent: row.agent,
+        title: row.title,
+        status: rowStatus(row),
+        startedAt: row.startedAt,
+      };
+      if (row.finishedAt !== null) view.finishedAt = row.finishedAt;
+      return view;
+    });
   }
 
-  return { handleEvent, seed, list };
+  return { handleEvent, seed, list, noteIdle };
 }

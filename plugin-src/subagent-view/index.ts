@@ -77,6 +77,41 @@ function sessionListOf(ctx: { session?: unknown }): SessionListCall | null {
   return session.list.bind(session) as SessionListCall;
 }
 
+// The same package-local typings predate the experimental idle session hook,
+// while the runtime (2.3.2) exposes it: SessionHooks["experimental.idle"] is
+// SessionIdle { sessionID, background }, where background holds one entry per
+// still-running job (kind shell | subagent | image | codemode, each with its
+// own id field). Only the list length matters here, so the entry type stays a
+// narrow kind-tagged record. Isolate this skew cast like sessionListOf.
+type RuntimeIdleBackgroundKind = "shell" | "subagent" | "image" | "codemode";
+
+interface RuntimeIdleBackground {
+  readonly kind: RuntimeIdleBackgroundKind;
+  readonly [key: string]: unknown;
+}
+
+interface RuntimeSessionIdle {
+  readonly sessionID: string;
+  readonly background: ReadonlyArray<RuntimeIdleBackground>;
+}
+
+interface SessionIdleHookRegistration {
+  dispose: () => Promise<void> | void;
+}
+
+interface SessionIdleHookCall {
+  (
+    name: "experimental.idle",
+    callback: (input: RuntimeSessionIdle) => Promise<void> | void
+  ): Promise<SessionIdleHookRegistration | null | undefined>;
+}
+
+function sessionIdleHookOf(ctx: { session?: unknown }): SessionIdleHookCall | null {
+  const session = ctx.session;
+  if (!isRecordObject(session) || typeof session.hook !== "function") return null;
+  return session.hook.bind(session) as SessionIdleHookCall;
+}
+
 export default Plugin.define({
   id: "subagent-view",
   async setup(ctx) {
@@ -133,6 +168,39 @@ export default Plugin.define({
       }
     } catch (err) {
       log("subagents rpc registration failed: " + String(err));
+    }
+
+    // The 2.3.2 experimental.idle hook reports background work still running
+    // when a session goes idle (a live shell, subagent, image, or codemode
+    // job). Counting that list is what keeps a child with a background job
+    // visible as "waiting" instead of dropping it to idle. The hook also runs
+    // again when the job finishes, which is the signal that clears waiting.
+    const idleHook = sessionIdleHookOf(ctx);
+    if (idleHook) {
+      try {
+        const registration = await idleHook("experimental.idle", (input) => {
+          if (closing) return;
+          try {
+            const sessionID =
+              input && typeof input.sessionID === "string" ? input.sessionID : "";
+            const background =
+              input && Array.isArray(input.background) ? input.background : [];
+            tracker.noteIdle(sessionID, background.length > 0);
+          } catch (err) {
+            log("idle hook handler failed: " + String(err));
+          }
+        });
+        if (registration && typeof registration.dispose === "function") {
+          registrations.push(registration);
+          log("experimental.idle hook registered");
+        } else {
+          log("experimental.idle hook returned no registration; waiting stays shell-fed");
+        }
+      } catch (err) {
+        log("experimental.idle hook registration failed: " + String(err));
+      }
+    } else {
+      log("ctx.session.hook unavailable; experimental.idle waiting state disabled");
     }
 
     // Every event goes to the tracker. A handler failure must only skip that

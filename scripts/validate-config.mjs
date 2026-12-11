@@ -132,6 +132,20 @@ function skipDir(name) {
   return SKIP_DIRS.has(name);
 }
 
+// Skill directories copied verbatim from an upstream repository. docs/
+// third-party.md records the upstream URL, pinned commit, and license for each
+// entry; this constant is the code source of truth. Verbatim upstream text
+// cannot satisfy the authored-description and ASCII-only checks, so those two
+// checks skip these directories. The structural checks still run (SKILL.md
+// frontmatter shape, reference resolution), and no other check changes.
+const VENDORED_SKILL_DIRS = new Set(['research-lab-notebook']);
+
+function isVendoredSkillPath(file) {
+  const relPath = path.relative(path.join(ROOT, 'skills'), file);
+  if (relPath === '' || relPath.startsWith('..') || path.isAbsolute(relPath)) return false;
+  return VENDORED_SKILL_DIRS.has(relPath.split(path.sep)[0]);
+}
+
 function listFiles(dir, recursive) {
   const out = [];
   let entries;
@@ -736,7 +750,10 @@ check(`every model-visible skill description starts with "Use when" and is at mo
   if (!isDir(dir)) return { ok: false, reason: 'skills/ directory not found' };
   const skillDirs = fs
     .readdirSync(dir, { withFileTypes: true })
-    .filter((entry) => entry.isDirectory() && !skipDir(entry.name))
+    .filter(
+      (entry) =>
+        entry.isDirectory() && !skipDir(entry.name) && !VENDORED_SKILL_DIRS.has(entry.name),
+    )
     .map((entry) => entry.name)
     .sort();
   const bad = [];
@@ -768,7 +785,9 @@ check(`every model-visible skill description starts with "Use when" and is at mo
 check('ASCII-only across agents/, skills/, AGENTS.md, opencode.jsonc, scripts/*.mjs, scripts/*.sh, plugin-src/**/*.{js,mjs,py}', () => {
   const targets = [];
   targets.push(...listFiles(path.join(ROOT, 'agents'), true));
-  targets.push(...listFiles(path.join(ROOT, 'skills'), true));
+  targets.push(
+    ...listFiles(path.join(ROOT, 'skills'), true).filter((file) => !isVendoredSkillPath(file)),
+  );
   targets.push(
     ...listFiles(path.join(ROOT, 'plugin-src'), true).filter(
       (f) => f.endsWith('.js') || f.endsWith('.mjs') || f.endsWith('.py'),

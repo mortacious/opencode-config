@@ -53,11 +53,11 @@ Do not spec the model internals or the analysis narrative; those stay the execut
 | --- | --- | --- |
 | Mechanical edits, refactors, find-and-replace, lint fixes, tests | sidekick | Default executor; full edit + shell |
 | Commit or push execution after you have decided and verified the change | sidekick (`fusion-commit`) | Executes the exact commit spec; you verify the hash/ref |
-| Visual/UI implementation - components, layout, styling | sidekick | Same shell; runs on the tier whose description covers image input, and loads the design skill the task names |
+| Visual/UI implementation - components, layout, styling | sidekick | Same shell; runs on the role whose description covers image input, and loads the design skill the task names |
 | Broad codebase search and structure questions | analyst | Read-only; keeps raw search output out of your context |
 | Multi-source external research and synthesis | analyst | Single-shot lookups you do yourself |
 | Ordered plan from a settled design summary | analyst | Task names `fusion-planning` |
-| Reading an image, screenshot, or PDF you cannot see | analyst | The tier whose description covers image input; task names the inspection questions |
+| Reading an image, screenshot, or PDF you cannot see | analyst | The role whose description covers image input; task names the inspection questions |
 | Plan critique before implementation, diff audit before commit | reviewer | Read-only; critiques a position, does not supply one |
 | Red-team pass on approach, architecture, tradeoffs | analyst | Task names `fusion-sparring`; real decisions only, not syntax checks |
 | Large independent batches in isolated worktrees | orchestrator creates the worktree, sidekick executes in it | Soft rule, orchestrator-only creation; integration decided after review |
@@ -123,11 +123,38 @@ One concern per task, small enough to finish in a single focused executor sessio
 - Size the isolation decision with the batch: a few disjoint-file tasks stay in the main worktree;
   a large or conflict-prone batch is where the orchestrator creates one worktree per track.
 
-## Model Tiers
+## Roles and escalation
 
-The active profile's `tiers.json` defines the tier names, their models, and a one-line description of each; fusion-bootstrap injects that table into primary context. The `agents` mapping names each agent's default tier - a default, not a pin. Choose the tier whose description fits the task, and when it differs from the target agent's mapped tier, state the reason in the spec's Model tier section; an unmapped agent defaults to the delegating agent's tier. If a fix loop stalls, choose a stronger tier when the profile defines one. Modality constraints are stated in the tier description, so never route image input to a tier whose description does not cover it. Pass the chosen tier's literal model id as the `subagent` call's `model` parameter. Never hardcode a tier name or model id: profiles may define different or additional tiers.
+The active profile's `roles.json` defines the role names, their literal models, a one-line description
+of each, the `agents` default role per agent, and an `escalation` ladder (an ordered list of role
+names); fusion-bootstrap injects that table into primary context. The `agents` mapping is a default,
+not a pin. Choose the role whose description fits the task, and pass its literal model id as the
+`subagent` call's `model` parameter; when it differs from the target agent's mapped role, state the
+reason in the spec's Role section. Never hardcode a role name or model id: profiles may define
+different or additional roles. Modality is stated in the role description, so an image input needs a
+role whose description covers it.
 
-Turn count beats token price: a cheap model that needs three rounds costs more wall-clock and more of your context than one pass on the right tier.
+- **Start low when it is cheap.** Mechanical work starts at `smol`; normal work at the target
+  agent's default role. Starting at `slow` needs a one-line reason in the spec.
+- **A miss**, for one delegated change, is: STATUS `partial` or `blocked` because of the work
+  itself; a done gate without real verification output; a reviewer verdict `changes needed` with a
+  blocker on the same change; or your own verification failing.
+- **Not a miss:** `STATUS: escalate` (wrong agent: re-route to the named agent at the same role);
+  missing input or a missing decision (ask the user); an environment failure such as quota, network,
+  a missing tool, or permission (fix it or tell the user, same role).
+- **On a miss**, delegate one rung above the current role in `escalation`. The spec names the
+  concrete gap (`Attempt: escalated from <role> because <gap>`) and points to the previous child
+  session id for context; never paste its transcript.
+- **A role outside the ladder** (for example `plan`, `vision`, `commit`): retry once at the same
+  role, then use `slow` if it can handle the modality. A `vision` task never escalates to a role
+  without image input; tell the user instead.
+- **One attempt per rung.** A miss on the top rung means you change the approach (dictate the exact
+  change, or split the task) or ask the user.
+- **Record** an escalation only in the todo item text (`(smol->task)`); add one `## Decisions` line
+  only when the approach changed.
+
+Turn count beats token price: a cheap role that needs three rounds costs more wall-clock and more of
+your context than one pass on the right role.
 
 ## Follow-up
 

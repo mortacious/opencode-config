@@ -30,8 +30,8 @@ This pattern describes this configuration repository and the coding sessions it 
   subagent is excluded - do not route to it.
 - In this repository, only the orchestrator creates or removes git worktrees; execution agents never do.
 - Code never hardcodes the composition: plugins, scripts, and commands discover agents from
-  `agents/*.md` (mode and permission arrays), tiers from `profiles/*/tiers.json`, and skills from
-  `skills/`. New agent files, tier entries, and skill directories are picked up automatically, and a
+  `agents/*.md` (mode and permission arrays), roles from `profiles/*/roles.json`, and skills from
+  `skills/`. New agent files, role entries, and skill directories are picked up automatically, and a
   roster-name literal in code is a bug. Agent and skill names in this and other docs are
   illustrative examples, not a registry.
 - Primaries follow up with a running or finished child through the built-in `subagent` tool:
@@ -49,29 +49,30 @@ This pattern describes this configuration repository and the coding sessions it 
 - Frontmatter carries `description`, `mode`, and the V2 `permissions` array. `temperature`,
   `mcps:`, `skills:`, and `model:` are unsupported fields on opencode 2.2.6 and must not
   reappear.
-- Model tiers are profile data: each profile authors `profiles/<name>/tiers.json`, which defines
-  the tier names, their models, one-line descriptions, and a default tier per agent. A profile may
-  define different or additional tiers. `scripts/tiers-sync.mjs` GENERATES the profile's
-  `agents.*.model` pins from it - those pins are generated and must not be hand-edited. The sync
-  runs at four points: `./install.sh` (which runs `scripts/tiers-sync.mjs --all`), `opencode-profile
-  add`, a profile switch, and a plain/`OC_PROFILE` launch - the TUI switch and `opencode-profile
-  switch` both sync first and refuse the switch when the sync fails (invalid `tiers.json`,
-  unwritable overlay), while the `profile-switcher` plugin syncs the resolved profile's overlay at
-  setup and only logs a warning on failure (an `OPENCODE_CONFIG` launch skips it: that overlay is
-  already merged). The active profile is resolved with one precedence order everywhere: a launched
-  `OPENCODE_CONFIG` overlay first, then `OC_PROFILE`, then the per-directory record in
-  `.active-profile`, then the machine-wide fallback, then `default`. `opencode-profile` manages
-  profiles (no `oc` launch wrapper remains). A profile with no `tiers.json` falls back to the base
-  `opencode.jsonc` pins. The
-  orchestrator reads the tier table from the bootstrap injection and chooses a tier per
-  delegation. The `agents` mapping names each agent's default tier - a default, not a pin: pick
-  the tier by the task's difficulty, and when it differs from the target agent's mapped tier (or
-  from the delegating agent's tier for an unmapped agent), state the reason in the spec's Model
-  tier section. The chosen tier's literal model id goes in the `subagent` call's `model`
-  parameter. No skill or plugin may hardcode a tier name: a modality requirement such as image
-  input is whatever a tier's description says. A tier whose model is empty is unavailable: do not
-  route work that needs that modality to any model, and tell the user it is unavailable. Agent
-  frontmatter never carries a model.
+- Roles are profile data: each profile authors `profiles/<name>/roles.json`, which defines the
+  role names, their models, one-line descriptions, a default role per agent, an ordered
+  `escalation` ladder, and `tools.deny` (tool-id patterns removed for every agent while the
+  profile is active). A profile may define different or additional roles.
+  `scripts/roles-sync.mjs` GENERATES the profile's `agents.*.model` pins from it - those pins are
+  generated and must not be hand-edited. The sync runs at four points: `./install.sh`
+  (which runs `scripts/roles-sync.mjs --all`), `opencode-profile add`, a profile switch, and a
+  plain/`OC_PROFILE` launch - the TUI switch and `opencode-profile switch` both sync first and
+  refuse the switch when the sync fails (invalid `roles.json`, unwritable overlay), while the
+  `profile-switcher` plugin syncs the resolved profile's overlay at setup and only logs a warning
+  on failure (an `OPENCODE_CONFIG` launch skips it: that overlay is already merged). The active
+  profile is resolved with one precedence order everywhere: a launched `OPENCODE_CONFIG` overlay
+  first, then `OC_PROFILE`, then the per-directory record in `.active-profile`, then the
+  machine-wide fallback, then `default`. `opencode-profile` manages profiles (no `oc` launch
+  wrapper remains). A profile with no `roles.json` falls back to the base `opencode.jsonc` pins.
+  The orchestrator reads the role table from the bootstrap injection and chooses a role per
+  delegation. The `agents` mapping names each agent's default role - a default, not a pin: pick the
+  role by the task's difficulty, and when it differs from the target agent's mapped role (or from
+  the delegating agent's role for an unmapped agent), state the reason in the spec's Role section.
+  The chosen role's literal model id goes in the `subagent` call's `model` parameter. No skill or
+  plugin may hardcode a role name: a modality requirement such as image input is whatever a role's
+  description says. A role whose model is empty is unavailable: do not route work that needs that
+  modality to any model, and tell the user it is unavailable. Agent frontmatter never carries a
+  model.
 - Skills are advertised session-wide and filtered only by `skill` permission rules. An agent that
   needs a method loads it with the `skill` tool; restrict exposure with `skill` rules if needed.
 - Branch plan logs follow the `fusion-plan-log` skill: `.plans/<branch>.md`, live sections

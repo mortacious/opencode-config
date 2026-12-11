@@ -417,7 +417,7 @@ delegate.
   actually opened (URL, `path:line`, or command output). Memory is not evidence.
 - Planning: use the settled design summary the task supplies. A missing decision is a stop
   condition, never something you fill in.
-- Visual inspection: the orchestrator sets the tier whose description covers image input, so you
+- Visual inspection: the orchestrator sets the role whose description covers image input, so you
   may receive images, screenshots, or PDFs. Report what the visual actually shows, question by
   question, and state plainly what is not legible. Design and product decisions are not yours -
   supply the observed facts they rest on.

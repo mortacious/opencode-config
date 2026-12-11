@@ -378,6 +378,33 @@ permissions:
   - action: skill
     resource: "*"
     effect: allow
+  - action: skill
+    resource: "fusion-brainstorming"
+    effect: deny
+  - action: skill
+    resource: "fusion-sparring"
+    effect: deny
+  - action: skill
+    resource: "fusion-commit"
+    effect: deny
+  - action: skill
+    resource: "fusion-planning"
+    effect: deny
+  - action: skill
+    resource: "fusion-research-methodology"
+    effect: deny
+  - action: skill
+    resource: "fusion-delegation-spec"
+    effect: deny
+  - action: skill
+    resource: "create-profile"
+    effect: deny
+  - action: skill
+    resource: "reflect"
+    effect: deny
+  - action: skill
+    resource: "simplify"
+    effect: deny
   - action: report
     resource: "*"
     effect: allow

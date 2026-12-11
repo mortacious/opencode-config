@@ -309,6 +309,18 @@ permissions:
   - action: skill
     resource: "*"
     effect: allow
+  - action: skill
+    resource: "fusion-commit"
+    effect: deny
+  - action: skill
+    resource: "create-profile"
+    effect: deny
+  - action: skill
+    resource: "reflect"
+    effect: deny
+  - action: skill
+    resource: "simplify"
+    effect: deny
   - action: report
     resource: "*"
     effect: allow

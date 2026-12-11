@@ -191,6 +191,27 @@ permissions:
   - action: skill
     resource: "*"
     effect: allow
+  - action: skill
+    resource: "fusion-commit"
+    effect: deny
+  - action: skill
+    resource: "fusion-code-review"
+    effect: deny
+  - action: skill
+    resource: "fusion-planning"
+    effect: deny
+  - action: skill
+    resource: "fusion-sparring"
+    effect: deny
+  - action: skill
+    resource: "fusion-research-methodology"
+    effect: deny
+  - action: skill
+    resource: "plan-review"
+    effect: deny
+  - action: skill
+    resource: "debugging"
+    effect: deny
   - action: question
     resource: "*"
     effect: allow

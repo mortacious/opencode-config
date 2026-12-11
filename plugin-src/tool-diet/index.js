@@ -1,11 +1,12 @@
 // tool-diet: remove tools the active profile denies from every model request.
 //
-// Failure this plugin addresses: a profile can list tool ids it does not want
-// exposed (profiles/<name>/roles.json tools.deny), but the permission layer
-// only gates invocation - the tool definitions still ride every model request
-// and cost context. This plugin deletes matching entries from the mutable
-// SessionContext.tools record that ctx.session.hook("context", ...) receives,
-// so a denied tool is neither described to the model nor callable.
+// Failure this plugin addresses: agent-level denies with resource: "*" already
+// hide tools from the prompt, but the profile-level tools.deny list
+// (profiles/<name>/roles.json) has no static permission rule yet, so those
+// tool ids would still ride every model request and cost context. This plugin
+// deletes matching entries from the mutable SessionContext.tools record that
+// ctx.session.hook("context", ...) receives, so a denied tool is neither
+// described to the model nor callable.
 //
 // The session directory and the active profile are read fresh on every call:
 // a session_move or a profile switch applies on the next request. Profile

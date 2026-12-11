@@ -155,8 +155,7 @@ permissions:
   - action: subagent
     resource: "*"
     effect: deny
-  # Kernel and debugger tools: exact tool ids only (no wildcard), appended
-  # last so findLast keeps them allowed after every rule above.
+  # Kernel/debugger allows: keep this group after any broad deny; a later deny for the same action would shadow it.
   - action: "kernel"
     resource: "*"
     effect: allow
@@ -263,6 +262,24 @@ permissions:
   - action: skill
     resource: "*"
     effect: allow
+  - action: skill
+    resource: "fusion-brainstorming"
+    effect: deny
+  - action: skill
+    resource: "fusion-planning"
+    effect: deny
+  - action: skill
+    resource: "fusion-sparring"
+    effect: deny
+  - action: skill
+    resource: "fusion-research-methodology"
+    effect: deny
+  - action: skill
+    resource: "plan-review"
+    effect: deny
+  - action: skill
+    resource: "fusion-code-review"
+    effect: deny
   - action: report
     resource: "*"
     effect: allow

@@ -337,7 +337,7 @@ function formatBrief(agentID, rules, compact) {
     'Fusion permissions for agent "' + agentID + '" (findLast: the last matching rule wins):',
     "- edit: " + editText(lastBlanket(rules, "edit")),
     "- shell: " + shellText(rules, shell, compact),
-    "- webfetch: " + web("webfetch") + "; websearch: " + web("websearch"),
+    "- webfetch: " + web("webfetch") + "; web_* tools: " + web("web_*"),
     "- subagent: " + subagentText(rules, lastBlanket(rules, "subagent")),
     "Unmatched calls fall back to the profile default effect (often ask).",
   ];

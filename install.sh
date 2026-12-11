@@ -170,24 +170,21 @@ else
       echo "OK: counsel MCP deps installed in $VENV_DIR."
     fi
   fi
-  # ddgs: metasearch MCP (search_text, search_images, search_news, search_videos,
-  # search_books, extract_content). No key required (scrapes DuckDuckGo).
-  # Used by sparring + research for general web lookups (Exa-quota-free).
-  # ddgs gets its own venv (.venv-ddgs): mcp-dblp pins mcp>=1.20,<2, while
-  # ddgs[mcp] requires mcp>=2.0 - the two cannot share one venv. opencode.jsonc
-  # references it via {env:HOME}/.config/opencode/.venv-ddgs/bin/ddgs.
+  # ddgs: retained for migration. The standalone ddgs MCP server entry is gone;
+  # the web pool's ddgs provider runs in .venv-web. This venv is harmless if
+  # unused and is removed once the live switch-over is verified.
   # Always (re)install ddgs[mcp]: ensures the [mcp] extras are present even if
   # bare ddgs was previously installed without them. uv pip install is idempotent.
   if [ ! -d "$VENV_DDGS" ]; then
     echo "Creating Python venv at $VENV_DDGS ..."
     if ! uv venv "$VENV_DDGS" >/dev/null 2>&1; then
-      echo "WARNING: failed to create venv at $VENV_DDGS. The ddgs MCP server will not start." >&2
+      echo "WARNING: failed to create venv at $VENV_DDGS. ddgs tooling will not be installed." >&2
     fi
   fi
   if [ -d "$VENV_DDGS" ]; then
     echo "Installing ddgs[mcp] into $VENV_DDGS ..."
     if ! uv pip install --python "$VENV_DDGS/bin/python" "ddgs[mcp]" >/dev/null 2>&1; then
-      echo "WARNING: failed to install ddgs[mcp]. The ddgs MCP server will not start." >&2
+      echo "WARNING: failed to install ddgs[mcp]. ddgs tooling will not be installed." >&2
     else
       echo "OK: ddgs[mcp] installed in $VENV_DDGS."
     fi
@@ -195,7 +192,7 @@ else
   # web pool MCP: the shared front door for ddgs, Parallel and Exa. It gets its
   # own venv (.venv-web) because it installs its own pinned stack from
   # mcp-servers/web/requirements.txt (mcp 1.x FastMCP plus bare ddgs), separate
-  # from the ddgs MCP server venv installed from the ddgs[mcp] extra. No login
+  # from the retained ddgs venv installed from the ddgs[mcp] extra. No login
   # or API key is needed.
   # opencode.jsonc references it via {env:HOME}/.config/opencode/bin/mcp-web,
   # which execs .venv-web/bin/python on mcp-servers/web/server.py.

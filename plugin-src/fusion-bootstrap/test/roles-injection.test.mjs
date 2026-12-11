@@ -106,7 +106,7 @@ const AGENTS = {
       { action: "read", resource: "*", effect: "allow" },
       { action: "edit", resource: "*", effect: "deny" },
       { action: "webfetch", resource: "*", effect: "allow" },
-      { action: "websearch", resource: "*", effect: "allow" },
+      { action: "web_*", resource: "*", effect: "allow" },
       { action: "subagent", resource: "*", effect: "deny" },
       { action: "subagent", resource: "sidekick", effect: "allow" },
       { action: "shell", resource: "*", effect: "allow" },
@@ -133,7 +133,7 @@ const AGENTS = {
     permissions: [
       { action: "edit", resource: "*", effect: "deny" },
       { action: "webfetch", resource: "*", effect: "deny" },
-      { action: "websearch", resource: "*", effect: "deny" },
+      { action: "web_*", resource: "*", effect: "deny" },
       { action: "subagent", resource: "*", effect: "deny" },
       { action: "subagent", resource: "analyst", effect: "allow" },
       { action: "shell", resource: "*", effect: "deny" },
@@ -610,7 +610,7 @@ test("child permission brief: reviewer is shell deny-by-default listing families
   assert.ok(text.includes('Fusion permissions for agent "reviewer"'));
   assert.ok(text.includes("- edit: deny (no file writes)"));
   assert.ok(text.includes("- shell: deny by default; allowed: git, cat"));
-  assert.ok(text.includes("- webfetch: deny; websearch: deny"));
+  assert.ok(text.includes("- webfetch: deny; web_* tools: deny"));
   assert.ok(text.includes("- subagent: deny (allowed: analyst)"));
 });
 

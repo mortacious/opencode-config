@@ -27,7 +27,7 @@ Personal opencode configuration. Managed as a public git repo for deployment acr
    cd ~/.config/opencode
    ./install.sh
    ```
-   This installs the local plugin-authoring dependencies (`@opencode-ai/plugin`, `@opencode/plugin`) into `./node_modules` (nothing global), auto-installs the `github-mcp-server` Go binary into `./bin/`, a self-contained Python venv with `mcp-dblp` at `./.venv/`, and a second venv with `ddgs[mcp]` at `./.venv-ddgs/` (ddgs gets its own venv because mcp-dblp pins `mcp<2` while `ddgs[mcp]` requires `mcp>=2.0`), checks that `codegraph` is available on PATH, and reminds you to set `NEURALWATT_API_KEY`.
+   This installs the local plugin-authoring dependencies (`@opencode-ai/plugin`, `@opencode/plugin`) into `./node_modules` (nothing global), auto-installs the `github-mcp-server` Go binary into `./bin/`, a self-contained Python venv with `mcp-dblp` at `./.venv/`, and a second venv with `ddgs[mcp]` at `./.venv-ddgs/` (retained during the web-pool migration - the pool's ddgs provider runs in `./.venv-web/`), checks that `codegraph` is available on PATH, and reminds you to set `NEURALWATT_API_KEY`.
 5. Install `codegraph` yourself if the script warned it is missing (on Arch: `sudo pacman -S codegraph`). The codegraph MCP server configured in `opencode.jsonc` will not start without it.
 6. `install.sh` now auto-installs the `github-mcp-server` Go binary into `./bin/` (symlinks a system one if present, otherwise downloads the latest release from GitHub) and creates a self-contained Python venv at `./.venv/` with `mcp-dblp` installed via `uv`. Run `./install.sh` on each deployed machine; re-running is safe.
 7. `install.sh` creates empty placeholder files in `secrets/` for the research-API keys. Paste each key into its file (just the key, no `var=` prefix or quotes): `secrets/semantic_scholar_api_key` (optional, https://www.semanticscholar.org/product/api) and `secrets/github_personal_access_token` (recommended, https://github.com/settings/tokens). No shell sourcing needed - opencode reads these files directly at startup.
@@ -76,7 +76,7 @@ debugger for Python and C/C++.
 
 The transcript is the primary kernel cell view. With `"session": { "verbosity": "medium" }` in
 `cli.json`, ordinary tool calls including `kernel` render as their own rows while
-read/search exploration calls (`read`, `glob`, `grep`, `webfetch`, `websearch`) still group under
+read/search exploration calls (`read`, `glob`, `grep`, `webfetch`, `web_search`) still group under
 `exploration`. Expanding a `kernel` call shows the source as its input, the executed cell's
 `In[n]`-labeled result text, and inline images. `/kernel` remains the optional full-session
 panel: syntax-highlighted cells, their outputs, images, and reset dividers

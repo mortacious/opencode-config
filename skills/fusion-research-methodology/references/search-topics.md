@@ -22,7 +22,7 @@ Query strategy:
 - Build structured comparisons with explicit criteria: performance, maintenance, learning curve, license.
 - Prefer benchmarks and real usage reports over opinion pieces.
 
-Tool: `ddgs` `search_text`, then `ddgs` `extract_content` on the best hit. Fall back to `websearch` only when ddgs surfaces nothing useful.
+Tool: `web_search`, then `web_fetch` on the best hit. Check `web_status` when results come back empty.
 
 ## Academic papers
 
@@ -41,7 +41,7 @@ Query strategy:
 
 BibTeX rule: provide a clean, valid entry for every recommended paper, taken from the source's own export (DBLP or Semantic Scholar), not composed from memory. Required fields: `author`, `title`, `journal` or `booktitle`, `year`, and ideally `url` or `doi`. When a key must be built by hand, use `FirstAuthorLastNameYearFirstKeyword`.
 
-Tool order: `semantic-scholar` / `arxiv` / `dblp` first, `ddgs` for Hugging Face Papers and blog coverage, `webfetch` for Papers With Code.
+Tool order: `semantic-scholar` / `arxiv` / `dblp` first, `web_search` for Hugging Face Papers and blog coverage, `webfetch` for Papers With Code.
 
 ## Chinese-language tech
 
@@ -55,7 +55,7 @@ Query strategy:
 - Use native-language technical terms for errors and solutions; an English query often misses these sources entirely.
 - Search the Chinese developer sites with native-language keywords, then verify any fix against the library's official docs before citing it.
 
-Tool: `ddgs` with region and language hints where available; `websearch` as fallback.
+Tool: `web_search` with native-language queries; `web_fetch` the best hit.
 
 ## GitHub and error debugging
 
@@ -73,7 +73,7 @@ Query strategy:
 - Determine whether the issue is version-specific; check which releases are affected.
 - Check closed issues for the resolution pattern - how it was fixed or ruled out.
 
-Tool: `github` issue and code search first; `ddgs` on the exact quoted message as fallback.
+Tool: `github` issue and code search first; `web_search` on the exact quoted message as fallback.
 
 ## Stack Overflow and Q&A
 
@@ -88,7 +88,7 @@ Query strategy:
 - Check the answer date against the version in use - accepted answers go stale.
 - Prefer answers that quote the official docs or link a repro.
 
-Tool: `ddgs` with the site name in the query; `webfetch` the answer page for the full context.
+Tool: `web_search` with the site name in the query; `webfetch` the answer page for the full context.
 
 ## Datasets and benchmarks
 
@@ -107,7 +107,7 @@ Query strategy:
 - Note the version and the split protocol; a v1 and v2 leaderboard are not comparable.
 - Check whether reported baselines used the official split or a custom one.
 
-Tool: `semantic-scholar` for the introducing paper, `ddgs` for the official site, `github` when the loader or split files live in a repo.
+Tool: `semantic-scholar` for the introducing paper, `web_search` for the official site, `github` when the loader or split files live in a repo.
 
 ## Sensor, hardware, and standards
 
@@ -126,7 +126,7 @@ Query strategy:
 - Record units, test conditions, and whether the figure is typical or guaranteed.
 - Check the SDK repo for known limitations that the datasheet omits.
 
-Tool: `ddgs` on the vendor or standards page, `webfetch` the datasheet PDF, `github` for the driver or SDK.
+Tool: `web_search` on the vendor or standards page, `webfetch` the datasheet PDF, `github` for the driver or SDK.
 
 ## Robotics and ROS documentation
 
@@ -145,7 +145,7 @@ Query strategy:
 - Check the package's GitHub for open issues when the docs are silent or stale.
 - Confirm message and frame conventions in the source, not from memory.
 
-Tool: `ddgs` on the docs site, `github` for source and issues, `webfetch` for the versioned page.
+Tool: `web_search` on the docs site, `github` for source and issues, `webfetch` for the versioned page.
 
 ## Reproducibility packages and DOIs
 
@@ -164,4 +164,4 @@ Query strategy:
 - Check the release tag or commit that matches the paper's reported numbers.
 - Look for the environment pins (requirements, lockfile, Dockerfile) that make reruns possible.
 
-Tool: `github` for the repo, `ddgs` for the Zenodo or OSF record, `webfetch` the DOI landing page.
+Tool: `github` for the repo, `web_search` for the Zenodo or OSF record, `webfetch` the DOI landing page.

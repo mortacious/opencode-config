@@ -20,9 +20,6 @@ permissions:
   - action: webfetch
     resource: "*"
     effect: allow
-  - action: websearch
-    resource: "*"
-    effect: allow
   # Shell: deny by default, then allow by family. Permissions evaluate
   # findLast (last matching rule wins), so this block reads top to bottom as
   # general allow -> specific deny -> specific re-allow.
@@ -330,7 +327,7 @@ permissions:
   - action: "codegraph_*"
     resource: "*"
     effect: allow
-  - action: "ddgs_*"
+  - action: "web_*"
     resource: "*"
     effect: allow
   - action: "semantic-scholar_*"

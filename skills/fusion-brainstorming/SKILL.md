@@ -55,7 +55,7 @@ Do not propose research ideas until these are settled. A vague "novel" is an ope
 
 **Literature phase, before generating ideas.** Ground the discussion in prior work:
 
-- Quick single-shot lookups - one paper, one citation, one SOTA number - you may do directly with the `arxiv`, `semantic-scholar`, or `ddgs` MCP tools.
+- Quick single-shot lookups - one paper, one citation, one SOTA number - use the `arxiv` or `semantic-scholar` MCP tools, and hand general-web lookups to `analyst` (or use your own `web_*` tools when your permissions include them; `webfetch` only for a URL you already have).
 - Broader sweeps, comparative surveys, and synthesis go to the `analyst` agent with the `fusion-research-methodology` skill.
 - Mandatory before any idea: related work on the exact task, current SOTA baselines with numbers, and the closest existing contribution, named explicitly. An idea that duplicates the closest work is dropped before it reaches the user, not after.
 - Every prior-art and gap claim in the design summary is backed by a verified reference (identifier recorded, per `fusion-research-methodology`) or by the user's own evaluation data. Verify identifiers before the gate closes; anything unresolved is labeled a hypothesis or dropped, not repeated as fact.

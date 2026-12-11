@@ -230,10 +230,7 @@ permissions:
   - action: webfetch
     resource: "*"
     effect: deny
-  - action: websearch
-    resource: "*"
-    effect: deny
-  - action: "ddgs_*"
+  - action: "web_*"
     resource: "*"
     effect: deny
   - action: "codegraph_*"

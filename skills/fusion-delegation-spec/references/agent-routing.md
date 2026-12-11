@@ -19,7 +19,7 @@ Codebase exploration, external research, planning from a settled summary, visual
 
 - Delegate when: you need condensed discovery rather than raw search output; multi-source external synthesis; an ordered plan from a settled design (task names `fusion-planning`); an image, screenshot, or PDF you cannot read yourself (a role whose description covers image input); or an adversarial pass on a design or claim (task names `fusion-sparring`).
 - Don't delegate when: you already know the exact path and only need to review it - `read` that file yourself; the decision is still open (settle it with the user first); or you are asking it to pick the approach for you.
-- Single-shot external lookups you do yourself via `ddgs`/`websearch`; an exploration task that needs no synthesis stays cheap.
+- Single-shot external lookups are exactly its job via `web_search` / `web_fetch`; an exploration task that needs no synthesis stays cheap.
 - Planning and red-team tasks must name the skill the analyst loads; the analyst body does not carry a method of its own.
 
 ## reviewer - plan critique and diff audit

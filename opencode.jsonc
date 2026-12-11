@@ -4,7 +4,7 @@
   "small_model": "opencode-go/deepseek-v4.1-flash#max",
   // Single entrypoint: the built-in build/plan primaries are disabled below.
   "default_agent": "orchestrator",
-  "websearch": { "provider": "exa" },
+  "websearch": false,
   "experimental": { "subagent_depth": 2, "todo": true },
   "plugins": [
     {
@@ -102,11 +102,6 @@
       "dblp": {
         "type": "local",
         "command": ["{env:HOME}/.config/opencode/.venv/bin/mcp-dblp"],
-        "disabled": false
-      },
-      "ddgs": {
-        "type": "local",
-        "command": ["{env:HOME}/.config/opencode/.venv-ddgs/bin/ddgs", "mcp"],
         "disabled": false
       },
       "web": {

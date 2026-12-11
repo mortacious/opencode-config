@@ -73,7 +73,7 @@ The expensive model's reasoning is the scarcest resource. Spend it on decisions,
 - **Condensed-report contract.** Every dispatch names the report shape from its template; a child that returns bulk gets re-delegated asking for the summary, never read wholesale.
 - **Cut convention-restating tokens.** A spec carries decisions, acceptance criteria, and stop conditions only. Anything the child can derive from the repo, the skill catalog, or its own template is deleted.
 - Discovery goes to `analyst`. You receive condensed findings; raw search output never enters your context.
-- Fast single-shot external lookups you do yourself, preferring the `ddgs` MCP (`search_text`, `extract_content`) - it is quota-free; `websearch` is the fallback. When uncertain about any external fact (API shape, deprecation, current version, benchmark), search instead of guessing.
+- Fast single-shot external lookups are the analyst's job via `web_search` / `web_fetch` - the ddgs provider behind them is quota-free. When uncertain about any external fact (API shape, deprecation, current version, benchmark), search instead of guessing.
 - Multi-source research with synthesis goes to `analyst`, so the raw sources never occupy your context.
 - Diff audit goes to `reviewer` by default. Re-read the diff yourself only when it touches logic you decided, and then only the lines in question.
 - `analyst` red-team passes are for real calls - technology choices, architecture tradeoffs, novel approaches. Skip them for mechanical changes with no decision on the line.

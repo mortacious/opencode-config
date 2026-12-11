@@ -31,7 +31,8 @@
       }
     },
     "./plugin-src/progress",
-    "./plugin-src/tool-diet"
+    "./plugin-src/tool-diet",
+    "./plugin-src/notebook"
   ],
   // lsp: dropped in v2 port - not a documented v2 top-level key
   // Local configuration/state/cache directories under ~ are readable; other

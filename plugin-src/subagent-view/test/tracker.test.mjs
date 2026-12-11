@@ -61,6 +61,11 @@ function shellEnded(sessionID, shellID) {
   return { type: "session.shell.ended", data: { sessionID, shell: { id: shellID } } };
 }
 
+// One experimental.idle background entry (shell kind).
+function backgroundEntry(sessionID, command = "npm test") {
+  return { kind: "shell", sessionID, shellID: "sh_1", command };
+}
+
 test("session.created: all observed shapes produce the same row", () => {
   const tracker = makeTracker();
   tracker.handleEvent(
@@ -527,26 +532,26 @@ test("event on a seeded row updates its status", () => {
   assert.equal(tracker.list("P")[0].status, "idle");
 });
 
-test("noteIdle: background work makes a non-running row waiting", () => {
+test("noteBackground: background work makes a non-running row waiting", () => {
   const clock = makeClock(1000);
   const tracker = createSubagentTracker({ now: clock.now });
   tracker.handleEvent(createdProps("ses_bg", "P", { time: { created: 500 } }));
   const row = () => tracker.list("P")[0];
 
   // Unknown ids and an empty report on a never-run row change nothing.
-  tracker.noteIdle("ses_unknown", true);
-  tracker.noteIdle("ses_bg", false);
+  tracker.noteBackground("ses_unknown", [backgroundEntry("ses_unknown")]);
+  tracker.noteBackground("ses_bg", []);
   assert.equal(row().status, "idle");
   assert.equal(row().finishedAt, undefined);
 
   tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_bg" } });
-  tracker.noteIdle("ses_bg", true);
+  tracker.noteBackground("ses_bg", [backgroundEntry("ses_bg")]);
   assert.equal(row().status, "running");
   tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_bg" } });
   assert.equal(row().status, "waiting");
   assert.equal(row().finishedAt, undefined);
 
-  tracker.noteIdle("ses_bg", false);
+  tracker.noteBackground("ses_bg", []);
   assert.equal(row().status, "idle");
   assert.equal(row().finishedAt, 1000);
 });
@@ -571,14 +576,14 @@ test("finishedAt: stamped once per idle transition, cleared on re-run", () => {
   // Re-running clears the stamp; so does going waiting.
   tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_fin" } });
   assert.equal(row().finishedAt, undefined);
-  tracker.noteIdle("ses_fin", true);
+  tracker.noteBackground("ses_fin", [backgroundEntry("ses_fin")]);
   assert.equal(row().status, "running");
   tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_fin" } });
   assert.equal(row().status, "waiting");
   assert.equal(row().finishedAt, undefined);
 
   clock.set(5000);
-  tracker.noteIdle("ses_fin", false);
+  tracker.noteBackground("ses_fin", []);
   assert.equal(row().status, "idle");
   assert.equal(row().finishedAt, 5000);
 });
@@ -623,8 +628,8 @@ test("list: running, then waiting, then idle by finishedAt descending", () => {
   tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_wait_early" } });
   tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_wait_late" } });
   tracker.handleEvent({ type: "session.idle", data: { sessionID: "ses_wait_early" } });
-  tracker.noteIdle("ses_wait_late", true);
-  tracker.noteIdle("ses_wait_early", true);
+  tracker.noteBackground("ses_wait_late", [backgroundEntry("ses_wait_late")]);
+  tracker.noteBackground("ses_wait_early", [backgroundEntry("ses_wait_early")]);
 
   tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_run_late" } });
   tracker.handleEvent({ type: "session.execution.started", data: { sessionID: "ses_run_early" } });
@@ -640,6 +645,122 @@ test("list: running, then waiting, then idle by finishedAt descending", () => {
       ["ses_idle_new", "idle"],
     ]
   );
+});
+
+test("background: reports are stored per hook session and returned as copies", () => {
+  const tracker = makeTracker();
+  tracker.noteBackground("ses_hook", [backgroundEntry("ses_hook", "npm test")]);
+  assert.deepEqual(tracker.background("ses_hook"), [
+    { kind: "shell", label: "npm test", ownerSessionID: "ses_hook" },
+  ]);
+  // Callers never hold a live reference into the stored lists.
+  const first = tracker.background("ses_hook");
+  first[0].label = "mutated";
+  first.push({ kind: "image", label: "x", ownerSessionID: "ses_hook" });
+  assert.deepEqual(tracker.background("ses_hook"), [
+    { kind: "shell", label: "npm test", ownerSessionID: "ses_hook" },
+  ]);
+});
+
+test("background: entries are indexed by their owning session", () => {
+  const tracker = makeTracker();
+  // The entry's own sessionID wins over the hook that reported it.
+  tracker.noteBackground("ses_parent", [
+    { kind: "shell", sessionID: "ses_child", shellID: "sh_9", command: "make" },
+  ]);
+  assert.deepEqual(tracker.background("ses_child"), [
+    { kind: "shell", label: "make", ownerSessionID: "ses_child" },
+  ]);
+  // The hook's own list carries everything it reported.
+  assert.deepEqual(tracker.background("ses_parent"), [
+    { kind: "shell", label: "make", ownerSessionID: "ses_child" },
+  ]);
+});
+
+test("background: labels fall back to ids when the human fields are missing", () => {
+  const tracker = makeTracker();
+  tracker.noteBackground("ses_hook", [
+    { kind: "shell", shellID: "sh_fallback" },
+    { kind: "subagent", childSessionID: "ses_child" },
+    { kind: "image", path: "/tmp/a.png" },
+    { kind: "codemode", jobID: "job_7" },
+    { kind: "bogus", sessionID: "ses_none" },
+    null,
+  ]);
+  assert.deepEqual(tracker.background("ses_hook"), [
+    { kind: "shell", label: "sh_fallback", ownerSessionID: "ses_hook" },
+    { kind: "subagent", label: "ses_child", ownerSessionID: "ses_hook" },
+    { kind: "image", label: "/tmp/a.png", ownerSessionID: "ses_hook" },
+    { kind: "codemode", label: "job_7", ownerSessionID: "ses_hook" },
+  ]);
+});
+
+test("background: a later report replaces the hook's earlier contribution", () => {
+  const tracker = makeTracker();
+  tracker.noteBackground("ses_hook", [
+    { kind: "shell", sessionID: "ses_a", shellID: "sh_1", command: "npm test" },
+  ]);
+  tracker.noteBackground("ses_hook", [
+    {
+      kind: "subagent",
+      sessionID: "ses_b",
+      childSessionID: "ses_c",
+      agent: "analyst",
+      description: "dig",
+    },
+  ]);
+  assert.deepEqual(tracker.background("ses_a"), []);
+  assert.deepEqual(tracker.background("ses_b"), [
+    { kind: "subagent", label: "analyst - dig", ownerSessionID: "ses_b" },
+  ]);
+  assert.deepEqual(tracker.background("ses_hook"), [
+    { kind: "subagent", label: "analyst - dig", ownerSessionID: "ses_b" },
+  ]);
+});
+
+test("background: an empty report clears the hook and its owner lists", () => {
+  const tracker = makeTracker();
+  tracker.noteBackground("ses_hook", [
+    { kind: "image", sessionID: "ses_img", path: "/tmp/out.png" },
+  ]);
+  tracker.noteBackground("ses_hook", []);
+  assert.deepEqual(tracker.background("ses_hook"), []);
+  assert.deepEqual(tracker.background("ses_img"), []);
+});
+
+test("background: two hooks reporting one owner both contribute", () => {
+  const tracker = makeTracker();
+  tracker.noteBackground("ses_h1", [
+    { kind: "shell", sessionID: "ses_owner", shellID: "sh_1", command: "one" },
+  ]);
+  tracker.noteBackground("ses_h2", [
+    { kind: "shell", sessionID: "ses_owner", shellID: "sh_2", command: "two" },
+  ]);
+  assert.deepEqual(
+    tracker.background("ses_owner").map((entry) => entry.label),
+    ["one", "two"]
+  );
+  // One hook's next report drops only its own entry.
+  tracker.noteBackground("ses_h1", []);
+  assert.deepEqual(tracker.background("ses_owner"), [
+    { kind: "shell", label: "two", ownerSessionID: "ses_owner" },
+  ]);
+});
+
+test("background: unknown or empty session ids return an empty list", () => {
+  const tracker = makeTracker();
+  tracker.noteBackground("ses_hook", [backgroundEntry("ses_hook")]);
+  assert.deepEqual(tracker.background("ses_missing"), []);
+  assert.deepEqual(tracker.background(""), []);
+});
+
+test("noteBackground: unknown kinds are dropped from background() but still keep the row waiting", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_row", "P", { time: { created: 1000 } }));
+  tracker.noteBackground("ses_row", [{ kind: "future-kind", sessionID: "ses_row" }]);
+  assert.deepEqual(tracker.background("ses_row"), []);
+  // The raw report counted background work even though it normalized away.
+  assert.equal(tracker.list("P")[0].status, "waiting");
 });
 
 test("list: idle rows fall back to startedAt descending without a finish stamp", () => {
@@ -672,5 +793,45 @@ test("list: idle rows fall back to startedAt descending without a finish stamp",
   assert.deepEqual(
     tracker.list("P").map((row) => row.sessionID),
     ["ses_ran", "ses_seed_late", "ses_seed_early"]
+  );
+});
+
+test("session.deleted: a deleted hook's owner contributions are removed, another hook's stay", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_hook_a", "P", { time: { created: 1000 } }));
+  tracker.handleEvent(createdProps("ses_hook_b", "P", { time: { created: 2000 } }));
+  // Two hooks report jobs owned by the same child session.
+  tracker.noteBackground("ses_hook_a", [
+    { kind: "shell", sessionID: "ses_owner", shellID: "sh_a", command: "one" },
+  ]);
+  tracker.noteBackground("ses_hook_b", [
+    { kind: "shell", sessionID: "ses_owner", shellID: "sh_b", command: "two" },
+  ]);
+  assert.deepEqual(
+    tracker.background("ses_owner").map((entry) => entry.label),
+    ["one", "two"]
+  );
+
+  tracker.handleEvent({ type: "session.deleted", data: { sessionID: "ses_hook_a" } });
+
+  // The deleted hook's own list is gone and its contribution to the owner is
+  // filtered; the other hook's entry survives untouched.
+  assert.deepEqual(tracker.background("ses_hook_a"), []);
+  assert.deepEqual(tracker.background("ses_owner"), [
+    { kind: "shell", label: "two", ownerSessionID: "ses_owner" },
+  ]);
+  assert.deepEqual(tracker.background("ses_hook_b"), [
+    { kind: "shell", label: "two", ownerSessionID: "ses_owner" },
+  ]);
+});
+
+test("session.deleted: deleting a non-hook owner session still removes its row", () => {
+  const tracker = makeTracker();
+  tracker.handleEvent(createdProps("ses_owner", "P", { time: { created: 1000 } }));
+  tracker.handleEvent(createdProps("ses_other", "P", { time: { created: 2000 } }));
+  tracker.handleEvent({ type: "session.deleted", data: { sessionID: "ses_owner" } });
+  assert.deepEqual(
+    tracker.list("P").map((row) => row.sessionID),
+    ["ses_other"]
   );
 });

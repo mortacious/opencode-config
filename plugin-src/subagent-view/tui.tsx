@@ -38,25 +38,50 @@
 // "Child session" when the title is absent or prefix-only); line 2 is
 // 3-space indented and carries the model label, the usage figure (percent of
 // the context window when the model's limit is known, otherwise the compact
-// token count - never both), and cost. Active (running and waiting) entries
-// come first; the done (idle) group stays collapsed behind a "+ N past" control
-// at the active/past boundary and, when expanded ("- hide past"), follows one
-// blank separator line, most recently finished first. All rows truncate to the
-// measured sidebar width and never wrap: the sidebar.content slot is 37
-// columns in v2.3.2 (42 minus the 2+2 padding, plus the inner paddingRight 1)
-// and carries no width prop, so the root box's ref reads its layout-resolved
-// width and onSizeChange keeps that measurement current. Titles come from
-// the RPC row's title only - no transcript fetch.
+// token count - never both), and cost. A waiting row's line 2 is instead the
+// waiting reason: "waiting: <reason>" for a pending permission or form ask
+// (read from the reactive data store), or "waiting for background work" when
+// the tracker reports background work with no ask. Active (running and
+// waiting) entries come first; the done (idle) group stays collapsed behind a
+// "+ N past" control at the active/past boundary and, when expanded ("- hide
+// past"), follows one blank separator line, most recently finished first. All
+// rows truncate to the measured sidebar width and never wrap: the
+// sidebar.content slot is 37 columns in v2.3.2 (42 minus the 2+2 padding, plus
+// the inner paddingRight 1) and carries no width prop, so the root box's ref
+// reads its layout-resolved width and onSizeChange keeps that measurement
+// current. Titles come from the RPC row's title only - no transcript fetch.
+//
+// In a child session view the open session has a parent: the panel lists the
+// ROOT's children (its siblings) instead of the child's own, and marks the
+// open session's row with a leading ">" (its agent name is already bold). A
+// failed root lookup falls back to the open session id.
+//
+// Ask reads happen on every row-list refresh (the reactive data store, not the
+// session store): the first pending permission request on a child makes
+// "<action> <resource>" its reason, else the first pending form makes its
+// title the reason; any read error counts as no ask. applyAsks() in rows.ts
+// turns a row with a reason into "waiting" (even when the tracker still calls
+// it running) and splitRows() keeps it active.
+//
+// A second slot, "session.composer.top" (rendered in the main AND a child
+// session view), shows the open session's background job as one muted line:
+// "* shell: <cmd>", "* agent: <agent> - <desc>", "* image: <path>", or
+// "* job: <jobID>", with " +N" for the rest. It polls subagents.background
+// every 1000 ms, is capped at 80 columns, and renders nothing when the session
+// has no background work, the server half is not registered, or the call
+// fails (fail-soft).
 //
 // A 2s poll calls the RPC for the row list every tick (the RPC pushes nothing,
 // so this is how a new child, a title change, or a status change reaches the
 // sidebar) and, while at least one row is running, context.client.session.get({
 // sessionID }) plus a lightweight context.client.message.list({ sessionID,
-// limit: 5, order: "desc", type: "assistant" }) for each running child. The
-// fetched session info and newest assistant message tokens are held in local
-// maps that take precedence over the per-row cache; a row's live entry is
-// dropped once it stops running and the per-row session-info/message values
-// stay for line 2.
+// limit: 5, order: "desc", type: "assistant" }) for each running child. Ask
+// events ("permission.asked", "permission.replied", the three "form.*" events)
+// also trigger a debounced (100 ms) refresh, so an ask appears or clears
+// between polls. The fetched session info and newest assistant message tokens
+// are held in local maps that take precedence over the per-row cache; a row's
+// live entry is dropped once it stops running and the per-row
+// session-info/message values stay for line 2.
 // The newest assistant row may be an in-progress step with no tokens, so the
 // first row carrying tokens is used (preferring a completed step), and the
 // poll never falls back to the cumulative SessionInfo.tokens while any
@@ -105,15 +130,19 @@ import type {
 
 import {
   Subagents,
+  type SubagentBackgroundEntry,
   type SubagentRow,
+  type SubagentsBackgroundResult,
   type SubagentsListResult,
 } from "./rpc.js";
 import {
+  applyAsks,
   contentLines,
   pastLabel,
   splitRows,
   viewportLines,
 } from "./rows.js";
+import { MAX_BACKGROUND_LENGTH, formatBackgroundLine } from "./footer.js";
 
 function errorText(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -228,6 +257,10 @@ type LiveUsage = {
   modelRef: ModelRef | undefined;
 };
 
+// A child row after pending asks are overlaid: the optional reason is what
+// line 2 shows for a waiting row.
+type SectionRow = SubagentRow & { readonly reason?: string };
+
 function SubagentsSection(props: { context: Plugin.Context; sessionID: string }) {
   const context = props.context;
   const rpc = context.client.rpc(Subagents);
@@ -255,6 +288,13 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
   // single source; this plugin never scans the session store). Refreshed on
   // mount and by the 2s poll below.
   const [rows, setRows] = createSignal<SubagentRow[]>([]);
+  // Pending permission/form ask reasons per child, read from the reactive data
+  // store after each row-list refresh. applyAsks() overlays them as "waiting";
+  // the first permission ask wins ("<action> <resource>"), else the first
+  // form's title.
+  const [askReasons, setAskReasons] = createSignal<Map<string, string>>(
+    new Map()
+  );
   // Per-row SessionInfo from the one-shot detail fetch, keyed by child id.
   // Supplies line 2's model, cost, and last-resort token count when a row is
   // not running (a running row's live entry or the message-token cache wins);
@@ -279,6 +319,9 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
   >(new Map());
   const finishedRequested = new Set<string>();
   let refreshing = false;
+  // Set when a debounced ask refresh fires while a refresh is already running;
+  // the in-flight run consumes it as exactly one extra pass.
+  let pendingRefresh = false;
   // Measured width of this section inside the sidebar.content slot, updated by
   // the root box's onSizeChange and seeded once from the ref on mount. 37 (the
   // v2.3.2 slot width) until the first real measurement.
@@ -405,15 +448,78 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     return undefined;
   }
 
-  // Fetch the row list from the server half. A failure keeps the previous
-  // rows; the next tick retries.
+  // The session whose children the panel lists. In a child view the open
+  // session has a parent: the panel lists the ROOT's children instead (the
+  // child's siblings) and marks the open session's row. A failed root lookup
+  // falls back to the open session id.
+  function listParentID(): string {
+    try {
+      const info = context.data.session.get(props.sessionID);
+      const parentID =
+        info && typeof info.parentID === "string" ? info.parentID : "";
+      if (!parentID) return props.sessionID;
+      try {
+        const root = context.data.session.root(props.sessionID);
+        if (typeof root === "string" && root) return root;
+      } catch {
+        // fall through to the current session id
+      }
+    } catch {
+      // fall through to the current session id
+    }
+    return props.sessionID;
+  }
+
+  // First pending ask of one child as a one-line reason: a permission request
+  // renders "<action> <first resource or *>", else a form renders its title.
+  // Any read failure counts as no ask.
+  function askReasonFor(sessionID: string): string | undefined {
+    try {
+      const permissions = context.data.session.permission.list(sessionID);
+      const first = Array.isArray(permissions) ? permissions[0] : undefined;
+      if (first) {
+        const action =
+          typeof first.action === "string" && first.action ? first.action : "permission";
+        const resource =
+          Array.isArray(first.resources) && first.resources.length > 0
+            ? first.resources[0]
+            : "*";
+        return action + " " + resource;
+      }
+    } catch {
+      // treat as no ask
+    }
+    try {
+      const forms = context.data.session.form.list(sessionID);
+      const first = Array.isArray(forms) ? forms[0] : undefined;
+      if (first) {
+        const title = typeof first.title === "string" ? first.title.trim() : "";
+        return title || "form";
+      }
+    } catch {
+      // treat as no ask
+    }
+    return undefined;
+  }
+
+  // Fetch the row list from the server half, then overlay each child's pending
+  // permission/form asks. A failure keeps the previous rows and reasons; the
+  // next tick retries.
   async function refreshRows(): Promise<void> {
     try {
       const result = (await rpc.list(
-        { parentSessionID: props.sessionID },
+        { parentSessionID: listParentID() },
         rpcOptions()
       )) as SubagentsListResult;
-      if (Array.isArray(result?.subagents)) setRows(result.subagents);
+      if (Array.isArray(result?.subagents)) {
+        setRows(result.subagents);
+        const reasons = new Map<string, string>();
+        for (const row of result.subagents) {
+          const reason = askReasonFor(row.sessionID);
+          if (reason) reasons.set(row.sessionID, reason);
+        }
+        setAskReasons(reasons);
+      }
     } catch {
       // keep the previous rows
     }
@@ -508,20 +614,78 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     // A zero width keeps the 37-column fallback.
     const measured = rootBox?.width;
     if (typeof measured === "number" && measured > 0) setWidth(measured);
-    void refresh();
-    const timer = setInterval(() => {
+    let disposed = false;
+    // One refresh at a time. A debounced ask refresh that fires while one is
+    // already running is deferred as a single pending pass (never stacked) and
+    // run from the in-flight refresh's finally; without this, an ask appearing
+    // mid-poll would wait for the next 2s tick.
+    function runRefresh(): void {
       if (refreshing) return;
       refreshing = true;
-      void refresh().finally(() => {
-        refreshing = false;
-      });
-    }, 2000);
-    onCleanup(() => clearInterval(timer));
+      void refresh()
+        .catch(() => {
+          // refresh() is fail-soft; this only guards the finally chain.
+        })
+        .finally(() => {
+          refreshing = false;
+          if (pendingRefresh) {
+            pendingRefresh = false;
+            if (!disposed) runRefresh();
+          }
+        });
+    }
+    runRefresh();
+    const timer = setInterval(runRefresh, 2000);
+    // Ask events are the fast path: a pending permission/form ask appears and
+    // clears between polls, so any of them schedules a debounced refresh (the
+    // 2s poll above stays the fallback). The 100ms window coalesces the burst
+    // of events one ask produces.
+    let debounce: ReturnType<typeof setTimeout> | undefined;
+    function scheduleRefresh(): void {
+      if (disposed) return;
+      if (debounce !== undefined) clearTimeout(debounce);
+      debounce = setTimeout(() => {
+        debounce = undefined;
+        if (disposed) return;
+        if (refreshing) {
+          // Defer exactly one rerun to the in-flight refresh's finally.
+          pendingRefresh = true;
+          return;
+        }
+        runRefresh();
+      }, 100);
+    }
+    const disposers: Array<() => void> = [];
+    try {
+      disposers.push(context.data.on("permission.asked", scheduleRefresh));
+      disposers.push(context.data.on("permission.replied", scheduleRefresh));
+      disposers.push(context.data.on("form.created", scheduleRefresh));
+      disposers.push(context.data.on("form.replied", scheduleRefresh));
+      disposers.push(context.data.on("form.cancelled", scheduleRefresh));
+    } catch {
+      // an older host without one of these events keeps the poll fallback
+    }
+    onCleanup(() => {
+      disposed = true;
+      pendingRefresh = false;
+      clearInterval(timer);
+      if (debounce !== undefined) clearTimeout(debounce);
+      for (const dispose of disposers) {
+        try {
+          dispose();
+        } catch {
+          // best-effort cleanup
+        }
+      }
+    });
   });
 
   // Child rows from the subagents.list RPC (the server half orders them
-  // running first, then by start time).
-  const children = createMemo<SubagentRow[]>(() => rows());
+  // running first, then by start time), with each child's pending
+  // permission/form ask overlaid as a waiting status and its reason.
+  const children = createMemo<SectionRow[]>(() =>
+    applyAsks(rows(), askReasons())
+  );
 
   // Single-line task label for a child row, from the child session's title
   // alone (no transcript fetch). Upstream titles a child "@<agent> subagent
@@ -549,27 +713,32 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
   }
 
   // Two single-line rows per child, rendered as a run of entries:
-  //   line 1: status bullet ("*" running/waiting, "-" idle), the muted
+  //   line 1: an optional leading ">" for the open session in a child view, the
+  //           status bullet ("*" running/waiting, "-" idle), the muted
   //           "waiting" token for a waiting child, bold agent, task label,
   //           one gap column between each
-  //   line 2: 3-space indent, model, usage (percent-of-context, or the token
-  //           count when the limit is unknown), cost
+  //   line 2: 3-space indent, then either the waiting reason ("waiting: <ask>",
+  //           or "waiting for background work") or the model, usage
+  //           (percent-of-context, or the token count when the limit is
+  //           unknown), and cost
   // Every text is cut to the measured sidebar width and never wraps. Line 1's
-  // task label gets the width left after the 1-column bullet, its gap, the
-  // waiting token and its gap when present, the agent name, and the
-  // agent-to-label gap, so the label carries the ellipsis when space runs out.
-  // Line 2 caps the model label first, so the usage and cost columns stay
-  // visible on a narrow sidebar.
-  function linesFor(row: SubagentRow): {
+  // task label gets the width left after the leading marker, the 1-column
+  // bullet, its gap, the waiting token and its gap when present, the agent
+  // name, and the agent-to-label gap, so the label carries the ellipsis when
+  // space runs out. Line 2 caps the model label first, so the usage and cost
+  // columns stay visible on a narrow sidebar.
+  function linesFor(row: SectionRow): {
     bullet: string;
     waiting: boolean;
     agent: string;
     title: string;
     line2: string;
     running: boolean;
+    current: boolean;
   } {
     const running = row.status === "running";
     const waiting = row.status === "waiting";
+    const current = row.sessionID === props.sessionID;
     const id = row.sessionID;
     const liveEntry = live().get(id);
     const detail = sessionInfo().get(id);
@@ -592,21 +761,29 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     const bullet = running || waiting ? "*" : "-";
     // A waiting child keeps the running bullet and carries a literal token
     // between the bullet and the agent name: 7 columns plus its gap column come
-    // out of the task label's width.
-    const markerWidth = waiting ? 8 : 0;
+    // out of the task label's width. The leading ">" marker (current view in a
+    // child session) costs one more column plus its gap.
+    const markerWidth = (waiting ? 8 : 0) + (current ? 2 : 0);
     const title = truncate(
       taskLabel(row),
       Math.max(0, max - agent.length - 3 - markerWidth)
     );
-    const line2 = truncate(
-      "   " +
-        truncate(model.label, modelMax) +
-        "  " +
-        usageText(tokens, model.contextLimit) +
-        "  " +
-        costText(liveEntry?.cost ?? detail?.cost ?? 0),
-      max
-    );
+    const reason =
+      typeof row.reason === "string" ? row.reason.trim() : "";
+    const line2 = waiting
+      ? truncate(
+          "   " + (reason ? "waiting: " + reason : "waiting for background work"),
+          max
+        )
+      : truncate(
+          "   " +
+            truncate(model.label, modelMax) +
+            "  " +
+            usageText(tokens, model.contextLimit) +
+            "  " +
+            costText(liveEntry?.cost ?? detail?.cost ?? 0),
+          max
+        );
     return {
       bullet,
       waiting,
@@ -614,6 +791,7 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
       title,
       line2,
       running,
+      current,
     };
   }
 
@@ -628,10 +806,11 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
   const totalCount = () => children().length;
 
   // One entry block: no margin of its own (the only gap is the single spacer
-  // between the active and past groups). A child/subagent session is not
-  // tab-openable (tabs are root-session tabs only), so a click navigates instead;
-  // best-effort and silent.
-  function entry(info: SubagentRow) {
+  // between the active and past groups). In a child session view the row of the
+  // open session is marked with a leading ">" (its agent name is already bold).
+  // A child/subagent session is not tab-openable (tabs are root-session tabs
+  // only), so a click navigates instead; best-effort and silent.
+  function entry(info: SectionRow) {
     const row = createMemo(() => linesFor(info));
     // Active rows (running and waiting) use the base text color; the waiting
     // token itself stays muted, and idle rows are muted throughout.
@@ -654,6 +833,11 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
         }}
       >
         <box flexDirection="row" gap={1}>
+          <Show when={row().current}>
+            <text fg={fg()} wrapMode="none" truncate>
+              {">"}
+            </text>
+          </Show>
           <text fg={fg()} wrapMode="none" truncate>
             {row().bullet}
           </text>
@@ -785,6 +969,87 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
   );
 }
 
+// The background footer: one muted line above the composer in both the main
+// and a child session view (the session.composer.top slot), showing the
+// session's first still-running background job with a "+N" count of the
+// others. Polls subagents.background every 1000 ms; renders nothing when the
+// session has no background work, the server half is not registered, or the
+// call fails (fail-soft). The measured slot width caps the line, never above
+// MAX_BACKGROUND_LENGTH columns.
+function BackgroundFooter(props: { context: Plugin.Context; sessionID: string }) {
+  const context = props.context;
+  const rpc = context.client.rpc(Subagents);
+  const [entries, setEntries] = createSignal<SubagentBackgroundEntry[]>([]);
+  const [width, setWidth] = createSignal(MAX_BACKGROUND_LENGTH);
+  let refreshing = false;
+  let rootBox: BoxRenderable | undefined;
+
+  // Same routing-scope convention as SubagentsSection: the verified routing
+  // key is the x-opencode-directory request header.
+  function rpcOptions():
+    | { headers: { "x-opencode-directory": string } }
+    | undefined {
+    const directory = context.location?.directory;
+    if (typeof directory !== "string" || !directory) return undefined;
+    return {
+      headers: { "x-opencode-directory": encodeURIComponent(directory) },
+    };
+  }
+
+  async function refresh(): Promise<void> {
+    try {
+      const result = (await rpc.background(
+        { sessionID: props.sessionID },
+        rpcOptions()
+      )) as SubagentsBackgroundResult;
+      setEntries(Array.isArray(result?.entries) ? result.entries : []);
+    } catch {
+      // No server half or a failed call: hide the line.
+      setEntries([]);
+    }
+  }
+
+  function tick(): void {
+    if (refreshing) return;
+    refreshing = true;
+    void refresh().finally(() => {
+      refreshing = false;
+    });
+  }
+
+  onMount(() => {
+    const measured = rootBox?.width;
+    if (typeof measured === "number" && measured > 0) setWidth(measured);
+    tick();
+    const timer = setInterval(tick, 1000);
+    onCleanup(() => clearInterval(timer));
+  });
+
+  // The formatted line reacts to both the entries and the measured width, so
+  // a resize re-truncates without waiting for the next poll.
+  const line = createMemo(() => formatBackgroundLine(entries(), width()));
+
+  return (
+    <Show when={line()}>
+      {(text) => (
+        <box
+          ref={(el) => {
+            rootBox = el;
+          }}
+          onSizeChange={function () {
+            const measured = this.width;
+            if (typeof measured === "number" && measured > 0) setWidth(measured);
+          }}
+        >
+          <text fg={context.theme.text.muted} wrapMode="none" truncate>
+            {text()}
+          </text>
+        </box>
+      )}
+    </Show>
+  );
+}
+
 export default Plugin.define({
   id: "subagent-view.tui",
   setup(context) {
@@ -799,6 +1064,20 @@ export default Plugin.define({
       disposers.push(removeSlot);
     } catch (err) {
       degrade("sidebar slot", err);
+    }
+    // One-line background indicator above the input; renders in both the main
+    // and a child session view. An older host without this slot keeps the
+    // plugin (and the sidebar section) healthy.
+    try {
+      const removeFooterSlot = context.ui.slot({
+        append: "session.composer.top",
+        render: (props) => (
+          <BackgroundFooter context={context} sessionID={props.sessionID} />
+        ),
+      });
+      disposers.push(removeFooterSlot);
+    } catch (err) {
+      degrade("session.composer.top slot", err);
     }
 
     return () => {

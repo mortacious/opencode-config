@@ -17,8 +17,13 @@
 // still open, and "idle" otherwise. Execution-idle events clear the
 // execution flag alone, so a child waiting on a background job stays visible.
 // The runtime's experimental.idle session hook (2.3.2) feeds the waiting flag
-// through noteIdle(); the hook's background entries are only counted, never
-// applied as ids - the shell set stays event-fed.
+// through noteBackground(); each background entry is normalized to
+// { kind, label, ownerSessionID } and stored twice: as the latest list of the
+// hook session and per owning session (the entry's own sessionID when set,
+// else the hook session). The shell set stays event-fed.
+//
+// A pending permission or form ask is NOT tracked here: the server only sees
+// background work, and the TUI overlays asks from its reactive data store.
 //
 // A row that becomes idle stamps finishedAt once (epoch ms) and entering
 // running or waiting clears it; rows that start idle (created or seeded) never
@@ -32,6 +37,19 @@
 // All files ASCII only.
 
 export type SubagentStatus = "running" | "waiting" | "idle";
+
+// A background job still running for a session or one of its descendants, as
+// reported by the experimental.idle hook. The label is the human-readable
+// handle (shell command, "agent - description", image path, codemode jobID);
+// ownerSessionID is the session that owns the job (the entry's own sessionID
+// when present, else the hook session).
+export type SubagentBackgroundKind = "shell" | "subagent" | "image" | "codemode";
+
+export interface SubagentBackgroundEntry {
+  kind: SubagentBackgroundKind;
+  label: string;
+  ownerSessionID: string;
+}
 
 export interface SubagentRow {
   sessionID: string;
@@ -58,8 +76,15 @@ export interface SubagentTracker {
   seed(rows: SubagentSeedRow[]): void;
   list(parentSessionID: string): SubagentRow[];
   // Feed the runtime's experimental.idle report for one session: the row is
-  // waiting while the report carries background work. Unknown ids are no-ops.
-  noteIdle(sessionID: string, hasBackground: boolean): void;
+  // waiting while the report carries background work, and the normalized
+  // entries become the session's background list (per hook session and per
+  // owning session; the owner's list clears when a later report drops the
+  // entry). Unknown ids are no-ops for the row, but the lists are kept.
+  noteBackground(sessionID: string, entries: ReadonlyArray<unknown>): void;
+  // The background entries of one session: the hook-session list when this
+  // session's own report is present, else the entries owning this session,
+  // else empty.
+  background(sessionID: string): SubagentBackgroundEntry[];
 }
 
 // Internal row state: `status` is not stored - it is derived from the
@@ -94,6 +119,44 @@ function rowStatus(row: TrackedRow): SubagentStatus {
   if (row.executionActive) return "running";
   if (row.waiting || row.shells.size > 0) return "waiting";
   return "idle";
+}
+
+// One entry as stored per owning session: the normalized entry plus the hook
+// session that reported it, so a later report from the same hook can replace
+// exactly that hook's contribution to every owner list.
+interface BackgroundOwnerEntry extends SubagentBackgroundEntry {
+  hookSessionID: string;
+}
+
+// Normalize one experimental.idle background entry. Unknown kinds and
+// non-objects map to null. The owner is the entry's own sessionID when set,
+// else the session whose hook reported it.
+function normalizeBackgroundEntry(
+  raw: unknown,
+  hookSessionID: string
+): SubagentBackgroundEntry | null {
+  if (!isRecord(raw)) return null;
+  const kind = raw.kind;
+  if (kind !== "shell" && kind !== "subagent" && kind !== "image" && kind !== "codemode") {
+    return null;
+  }
+  const ownerSessionID =
+    typeof raw.sessionID === "string" && raw.sessionID ? raw.sessionID : hookSessionID;
+  let label = "";
+  if (kind === "shell") {
+    if (typeof raw.command === "string" && raw.command) label = raw.command;
+    else if (typeof raw.shellID === "string") label = raw.shellID;
+  } else if (kind === "subagent") {
+    const agent = typeof raw.agent === "string" ? raw.agent : "";
+    const description = typeof raw.description === "string" ? raw.description : "";
+    label = [agent, description].filter((part) => part.length > 0).join(" - ");
+    if (!label && typeof raw.childSessionID === "string") label = raw.childSessionID;
+  } else if (kind === "image") {
+    if (typeof raw.path === "string") label = raw.path;
+  } else if (typeof raw.jobID === "string") {
+    label = raw.jobID;
+  }
+  return { kind, label, ownerSessionID };
 }
 
 // list() group order: running, then waiting, then idle.
@@ -250,6 +313,11 @@ export function createSubagentTracker(
 ): SubagentTracker {
   const now = typeof options.now === "function" ? options.now : () => new Date();
   const rows = new Map<string, TrackedRow>();
+  // Latest experimental.idle background list per hook session.
+  const hookEntries = new Map<string, SubagentBackgroundEntry[]>();
+  // Background entries per owning session, each tagged with the hook that
+  // reported it so one hook's next report can replace its own contribution.
+  const ownerEntries = new Map<string, BackgroundOwnerEntry[]>();
   let seq = 0;
 
   function handleEvent(event: unknown): void {
@@ -291,7 +359,20 @@ export function createSubagentTracker(
 
     if (type === "session.deleted") {
       const sessionID = sessionIDOf(event, info);
-      if (sessionID) rows.delete(sessionID);
+      if (sessionID) {
+        rows.delete(sessionID);
+        // The deleted session's own idle report and every contribution it made
+        // to an owner list are gone with it; entries reported by other hooks
+        // stay untouched.
+        hookEntries.delete(sessionID);
+        for (const [ownerSessionID, owned] of ownerEntries) {
+          const kept = owned.filter(
+            (entry) => entry.hookSessionID !== sessionID
+          );
+          if (kept.length > 0) ownerEntries.set(ownerSessionID, kept);
+          else ownerEntries.delete(ownerSessionID);
+        }
+      }
       return;
     }
 
@@ -356,14 +437,65 @@ export function createSubagentTracker(
     }
   }
 
-  // The runtime's experimental.idle hook report: a non-empty background list
-  // makes a not-running row waiting; an empty one lets it settle idle.
-  function noteIdle(sessionID: string, hasBackground: boolean): void {
+  // The runtime's experimental.idle hook report. The hook session's latest
+  // list replaces that hook's contribution to every owner list, so a job that
+  // finished since the previous report disappears; other hooks' entries stay.
+  // A non-empty list makes a not-running row waiting, an empty one lets it
+  // settle idle.
+  function noteBackground(sessionID: string, entries: ReadonlyArray<unknown>): void {
     if (typeof sessionID !== "string" || !sessionID) return;
+    const list = Array.isArray(entries) ? entries : [];
+    const normalized: SubagentBackgroundEntry[] = [];
+    for (const raw of list) {
+      const entry = normalizeBackgroundEntry(raw, sessionID);
+      if (entry) normalized.push(entry);
+    }
+    const previous = hookEntries.get(sessionID) ?? [];
+    // The hook's latest list is authoritative even when empty: the session's
+    // own report is "present" from here on, so background() never falls back
+    // to another report's entries for it.
+    hookEntries.set(sessionID, normalized);
+    // Drop this hook's earlier contributions, then re-add the current list.
+    // An owner list is rebuilt from the remaining hook entries so a report
+    // from another hook still keeps its entries.
+    for (const entry of previous) {
+      const owned = ownerEntries.get(entry.ownerSessionID);
+      if (!owned) continue;
+      const kept = owned.filter(
+        (candidate) => !(candidate.hookSessionID === sessionID)
+      );
+      if (kept.length > 0) ownerEntries.set(entry.ownerSessionID, kept);
+      else ownerEntries.delete(entry.ownerSessionID);
+    }
+    for (const entry of normalized) {
+      const owned = ownerEntries.get(entry.ownerSessionID) ?? [];
+      owned.push({ ...entry, hookSessionID: sessionID });
+      ownerEntries.set(entry.ownerSessionID, owned);
+    }
     const row = rows.get(sessionID);
     if (!row) return;
-    row.waiting = hasBackground === true;
+    // Waiting keeps the pre-existing semantics: any reported background work
+    // (even an unknown future kind) keeps the not-running row waiting.
+    row.waiting = list.length > 0;
     settleStatus(row, now);
+  }
+
+  // Background entries of one session: when the session's own idle report is
+  // present it is authoritative, else fall back to the entries it owns in
+  // other sessions' reports (a descendant's shell wakes the descendant, not
+  // the ancestor, so an ancestor's list can be stale for the owner), else
+  // empty. Callers get copies.
+  function background(sessionID: string): SubagentBackgroundEntry[] {
+    if (typeof sessionID !== "string" || !sessionID) return [];
+    const hook = hookEntries.get(sessionID);
+    const source: ReadonlyArray<SubagentBackgroundEntry> | undefined =
+      hook ?? ownerEntries.get(sessionID);
+    if (!source) return [];
+    return source.map((entry) => ({
+      kind: entry.kind,
+      label: entry.label,
+      ownerSessionID: entry.ownerSessionID,
+    }));
   }
 
   function list(parentSessionID: string): SubagentRow[] {
@@ -408,5 +540,5 @@ export function createSubagentTracker(
     });
   }
 
-  return { handleEvent, seed, list, noteIdle };
+  return { handleEvent, seed, list, noteBackground, background };
 }

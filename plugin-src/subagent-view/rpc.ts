@@ -6,6 +6,10 @@
 //    children only, running first, then waiting, then idle; idle rows carry
 //    their finishedAt. The server is the single source: the TUI never scans
 //    sessions itself.
+//  - background: the background jobs still running for one session (the
+//    experimental.idle report of that session when known, else the entries it
+//    owns in an ancestor's report). The TUI footer reads this; the server
+//    tracker is the single source.
 //
 // Schema format: JSON Schema (no validator dependency), per the installed
 // @opencode/plugin/rpc typings (both `methods` and `events` are required on
@@ -17,12 +21,16 @@
 
 import { Rpc } from "@opencode/plugin/rpc";
 
-import type { SubagentRow } from "./tracker.js";
+import type { SubagentBackgroundEntry, SubagentRow } from "./tracker.js";
 
-export type { SubagentRow } from "./tracker.js";
+export type { SubagentBackgroundEntry, SubagentRow } from "./tracker.js";
 
 export interface SubagentsListResult {
   subagents: SubagentRow[];
+}
+
+export interface SubagentsBackgroundResult {
+  entries: SubagentBackgroundEntry[];
 }
 
 export const Subagents = Rpc.define({
@@ -60,6 +68,39 @@ export const Subagents = Rpc.define({
           },
         },
         required: ["subagents"],
+        additionalProperties: false,
+      },
+    },
+    background: {
+      input: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" },
+        },
+        required: ["sessionID"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          entries: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                kind: {
+                  type: "string",
+                  enum: ["shell", "subagent", "image", "codemode"],
+                },
+                label: { type: "string" },
+                ownerSessionID: { type: "string" },
+              },
+              required: ["kind", "label", "ownerSessionID"],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ["entries"],
         additionalProperties: false,
       },
     },

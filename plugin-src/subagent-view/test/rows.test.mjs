@@ -7,6 +7,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 
 import {
+  applyAsks,
   contentLines,
   pastLabel,
   splitRows,
@@ -179,4 +180,42 @@ test("pastLabel: + N past otherwise", () => {
   assert.equal(pastLabel(1), "+ 1 past");
   assert.equal(pastLabel(12), "+ 12 past");
   assert.equal(pastLabel(2.9), "+ 2 past");
+});
+
+test("applyAsks: a pending ask forces the row to waiting with its reason", () => {
+  const rows = [
+    { sessionID: "ses_run", status: "running" },
+    { sessionID: "ses_ask", status: "running" },
+    { sessionID: "ses_idle", status: "idle" },
+  ];
+  const out = applyAsks(rows, new Map([["ses_ask", "bash rm -rf"]]));
+  assert.deepEqual(out, [
+    { sessionID: "ses_run", status: "running" },
+    { sessionID: "ses_ask", status: "waiting", reason: "bash rm -rf" },
+    { sessionID: "ses_idle", status: "idle" },
+  ]);
+});
+
+test("applyAsks: rows without a pending ask keep their status", () => {
+  const rows = [
+    { sessionID: "ses_run", status: "running" },
+    { sessionID: "ses_wait", status: "waiting" },
+  ];
+  const out = applyAsks(rows, new Map());
+  assert.deepEqual(out, rows);
+  assert.equal(out[0], rows[0]);
+});
+
+test("applyAsks: an existing reason survives and a new ask wins over it", () => {
+  const rows = [{ sessionID: "ses_w", status: "waiting", reason: "old ask" }];
+  assert.equal(applyAsks(rows, new Map())[0].reason, "old ask");
+  assert.equal(applyAsks(rows, new Map([["ses_w", "new ask"]]))[0].reason, "new ask");
+});
+
+test("applyAsks: does not mutate the input rows", () => {
+  const rows = [{ sessionID: "ses_a", status: "running" }];
+  const out = applyAsks(rows, new Map([["ses_a", "bash x"]]));
+  assert.equal(rows[0].status, "running");
+  assert.equal(Object.prototype.hasOwnProperty.call(rows[0], "reason"), false);
+  assert.notEqual(out[0], rows[0]);
 });

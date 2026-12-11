@@ -146,7 +146,8 @@ export default Plugin.define({
     });
 
     // The RPC surface: the sidebar (and any headless client) asks for the
-    // tracked rows of one parent session.
+    // tracked rows of one parent session, and the footer for one session's
+    // background jobs.
     try {
       if (ctx.rpc && typeof ctx.rpc.register === "function") {
         const registration = await ctx.rpc.register(Subagents, {
@@ -160,6 +161,13 @@ export default Plugin.define({
             }
             return { subagents: tracker.list(parentSessionID) };
           },
+          background: async (input: unknown) => {
+            const sessionID =
+              input && typeof (input as { sessionID?: unknown }).sessionID === "string"
+                ? (input as { sessionID: string }).sessionID
+                : "";
+            return { entries: tracker.background(sessionID) };
+          },
         });
         if (registration) registrations.push(registration);
         log("subagents rpc registered");
@@ -172,9 +180,11 @@ export default Plugin.define({
 
     // The 2.3.2 experimental.idle hook reports background work still running
     // when a session goes idle (a live shell, subagent, image, or codemode
-    // job). Counting that list is what keeps a child with a background job
-    // visible as "waiting" instead of dropping it to idle. The hook also runs
-    // again when the job finishes, which is the signal that clears waiting.
+    // job). A non-empty list is what keeps a child with a background job
+    // visible as "waiting" instead of dropping it to idle, and the normalized
+    // entries are what the footer's subagents.background call serves. The hook
+    // also runs again when the job finishes, which is the signal that clears
+    // the entry.
     const idleHook = sessionIdleHookOf(ctx);
     if (idleHook) {
       try {
@@ -185,7 +195,7 @@ export default Plugin.define({
               input && typeof input.sessionID === "string" ? input.sessionID : "";
             const background =
               input && Array.isArray(input.background) ? input.background : [];
-            tracker.noteIdle(sessionID, background.length > 0);
+            tracker.noteBackground(sessionID, background);
           } catch (err) {
             log("idle hook handler failed: " + String(err));
           }

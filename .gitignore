@@ -3,6 +3,7 @@ bun.lock
 .env
 bin/*
 !bin/opencode-profile
+!bin/mcp-counsel
 .venv/
 .venv-ddgs/
 

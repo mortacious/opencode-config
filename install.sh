@@ -158,6 +158,17 @@ else
   else
     echo "OK: mcp-dblp installed in $VENV_DIR."
   fi
+  # counsel MCP: explicit counsel through the Lumo and Claude CLIs. It shares
+  # the dblp venv because both target the mcp 1.x line; PyYAML is its only
+  # additional direct dependency.
+  if [ -d "$CONFIG_DIR/mcp-servers/counsel" ]; then
+    echo "Installing counsel MCP deps into $VENV_DIR ..."
+    if ! uv pip install --python "$VENV_DIR/bin/python" -r "$CONFIG_DIR/mcp-servers/counsel/requirements.txt" >/dev/null 2>&1; then
+      echo "WARNING: failed to install counsel MCP deps. The counsel MCP server will not start." >&2
+    else
+      echo "OK: counsel MCP deps installed in $VENV_DIR."
+    fi
+  fi
   # ddgs: metasearch MCP (search_text, search_images, search_news, search_videos,
   # search_books, extract_content). No key required (scrapes DuckDuckGo).
   # Used by sparring + research for general web lookups (Exa-quota-free).

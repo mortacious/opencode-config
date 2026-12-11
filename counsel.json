@@ -1,0 +1,54 @@
+{
+  "backends": {
+    "lumo": {
+      "enabled": true,
+      "provider": "lumo",
+      "model": "lumo-max",
+      "cwd": "~/.config/opencode/counsel-cwd",
+      "timeout_s": 600,
+      "cleanup_session": true
+    },
+    "claude": {
+      "enabled": true,
+      "auth": "subscription",
+      "model": "opus",
+      "cwd": "~/.config/opencode/counsel-cwd",
+      "timeout_s": 600
+    }
+  },
+  "files": {
+    "deny_roots": [
+      "~/.ssh",
+      "~/.gnupg",
+      "~/.aws",
+      "~/.config/gh",
+      "~/.config/opencode/secrets",
+      "~/.claude",
+      "~/.config/opencode/lumo-tamer"
+    ],
+    "deny_globs": [
+      "**/.env*",
+      "**/*.pem",
+      "**/*id_rsa*",
+      "**/secrets/**",
+      "**/.ssh/**"
+    ]
+  },
+  "capabilities": {
+    "lumo": {
+      "files": false,
+      "images": false
+    },
+    "claude": {
+      "files": false,
+      "images": false
+    }
+  },
+  "attachments": {
+    "max_text_bytes": 400000
+  },
+  "modes": {
+    "research": "You are a research counsel. Answer the question directly, state uncertainty, and do not claim access to tools or files; the caller has already done retrieval.",
+    "advise": "You are an advisor for a decision. Restate the decision from the material given and name what is missing. Surface the load-bearing assumptions and say which are unverified. Ask the 1-2 questions whose answers would most change the recommendation. Lay out the alternatives (including the favored one), the tradeoff of each and how each could fail. Recommend one when the evidence supports it and say what would change your mind. Do not re-open decisions marked as settled. Answer in at most about 300 words."
+  }
+}

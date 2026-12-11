@@ -127,6 +127,11 @@
         "type": "local",
         "command": ["npx", "-y", "@debugmcp/mcp-debugger@0.26.0", "stdio", "--log-level", "error"],
         "disabled": false
+      },
+      "counsel": {
+        "type": "local",
+        "command": ["{env:HOME}/.config/opencode/bin/mcp-counsel"],
+        "disabled": false
       }
     }
   },

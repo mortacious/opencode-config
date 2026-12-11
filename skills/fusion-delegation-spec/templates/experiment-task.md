@@ -68,6 +68,15 @@ Evidence: each reported number traces to this run's output file or a stated sour
 <!-- Optional: the executor of the NEXT step ticks the previous box. -->
 - Tick step NN in `.plans/<branch>.md`; add a decision line: <text or none>.
 
+## Notebook record
+
+<!-- Required only when the project has lab-notebook/. -->
+- EXP id (reserved by the orchestrator): <EXP-NNN>
+- Record path: `lab-notebook/experiments/EXP-NNN-topic.md`
+- Write design, predictions, and decision rule first; commit that one file through a narrow fusion-commit spec, then run.
+- Record results with output paths and hashes.
+- Report field `PROPOSED NOTEBOOK UPDATES`: index changes as proposals; the worker does not apply them.
+
 ## Report contract
 
 <!-- Numbers first, with the command that produced them. A run summary without the metrics line does not count. -->

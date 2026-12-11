@@ -22,6 +22,8 @@ _Critique <plan X> before execution / audit <diff Y> against <plan Z> before com
 
 _Contract the reviewer should check the change against, or "none - judge against stated intent"._
 
+- Notebook (when `lab-notebook/` exists): the experiment record matches the run outputs, and the predictions predate the results in git order.
+
 ## Constraints
 
 <!-- Review boundaries: what is in scope for the review, what is deliberately out of scope, and the severity vocabulary. -->

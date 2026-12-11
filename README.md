@@ -27,7 +27,7 @@ Personal opencode configuration. Managed as a public git repo for deployment acr
    cd ~/.config/opencode
    ./install.sh
    ```
-   This installs the local plugin-authoring dependencies (`@opencode-ai/plugin`, `@opencode/plugin`) into `./node_modules` (nothing global), auto-installs the `github-mcp-server` Go binary into `./bin/`, a self-contained Python venv with `mcp-dblp` at `./.venv/`, and a second venv with `ddgs[mcp]` at `./.venv-ddgs/` (retained during the web-pool migration - the pool's ddgs provider runs in `./.venv-web/`), checks that `codegraph` is available on PATH, and reminds you to set `NEURALWATT_API_KEY`.
+   This installs the local plugin-authoring dependencies (`@opencode-ai/plugin`, `@opencode/plugin`) into `./node_modules` (nothing global), auto-installs the `github-mcp-server` Go binary into `./bin/`, creates three Python venvs with `uv` - `./.venv/` (`mcp-dblp` plus the `counsel` server deps), `./.venv-ddgs/` (`ddgs[mcp]`, retained), and `./.venv-web/` (the `web` pool's `mcp` and `ddgs`) - installs every local plugin package's dependencies, checks that `codegraph` is available on PATH, and reminds you to set `NEURALWATT_API_KEY`.
 5. Install `codegraph` yourself if the script warned it is missing (on Arch: `sudo pacman -S codegraph`). The codegraph MCP server configured in `opencode.jsonc` will not start without it.
 6. `install.sh` now auto-installs the `github-mcp-server` Go binary into `./bin/` (symlinks a system one if present, otherwise downloads the latest release from GitHub) and creates a self-contained Python venv at `./.venv/` with `mcp-dblp` installed via `uv`. Run `./install.sh` on each deployed machine; re-running is safe.
 7. `install.sh` creates empty placeholder files in `secrets/` for the research-API keys. Paste each key into its file (just the key, no `var=` prefix or quotes): `secrets/semantic_scholar_api_key` (optional, https://www.semanticscholar.org/product/api) and `secrets/github_personal_access_token` (recommended, https://github.com/settings/tokens). No shell sourcing needed - opencode reads these files directly at startup.
@@ -38,12 +38,29 @@ Personal opencode configuration. Managed as a public git repo for deployment acr
 12. The local plugin package `plugin-src/fusion-bootstrap` injects the Fusion skill reminder as an extra system part (primaries get the delegation-template nudge, children get the "task prompt is the full spec" reminder). Its dependencies are installed by `./install.sh`.
 13. The local plugin package `plugin-src/fusion-channel` provides the `report` tool (child -> parent notes/questions/blockers, written to a durable inbox log). It has no external dependencies; `./install.sh` installs it like the others.
 14. The local plugin package `plugin-src/subagent-cap` caps concurrent subagent spawns per profile (unlimited by default). Its dependencies are installed by `./install.sh`.
-15. The local plugin package `plugin-src/kernel` adds the `kernel` and `kernel_export` tools (one persistent Python kernel per session, plus nbformat 4.5 export); the `debugger` MCP server (`@debugmcp/mcp-debugger@0.26.0`) is configured in `opencode.jsonc`. Both are covered in "Kernel and debugger" below, and `scripts/check-runtime.sh` reports whether their Python prerequisites are present.
+15. The local plugin package `plugin-src/kernel` adds the `kernel` and `kernel_export` tools (one persistent Python kernel per session, plus nbformat 4.5 export); its `opencode.jsonc` entry is currently commented out (temporarily disabled 2026-12-07: the plugin crashes; re-enable by uncommenting), so the `kernel` skill stays denied meanwhile. The `debugger` MCP server (`@debugmcp/mcp-debugger@0.26.0`) is configured and active. Both are covered in "Kernel and debugger" below, and `scripts/check-runtime.sh` reports whether their Python prerequisites are present.
+
+## What runs
+
+- **`counsel`** - local MCP server (`bin/mcp-counsel`, `mcp-servers/counsel/`, configured by
+  `counsel.json`): `counsel_ask` / `counsel_compare` / `counsel_status` and `/counsel "<topic>"`.
+  It shells out to the local `lumo` and `claude` CLIs, so a logged-in CLI is required and no API
+  key is needed; it is a last-resort second opinion, not a retrieval service.
+- **`web`** - pooled MCP server (`bin/mcp-web`, `mcp-servers/web/`, configured by `web.json`)
+  fronting `web_search` / `web_fetch` / `web_status`. The `ddgs` provider is enabled and needs no
+  quota or key; `parallel` and `exa` stay disabled in the shipped config unless their key file or
+  `PARALLEL_API_KEY` / `EXA_API_KEY` is present.
+- **`notebook`** - plugin (`plugin-src/notebook/`, configured by `notebook.json`) that injects a
+  capped, read-only `lab-notebook/` snapshot into `orchestrator` and `analyst` sessions and serves
+  `/notebook status|validate` (`/notebook consolidate` is the manual consolidation trigger). The
+  `notebook-rules` and `research-lab-notebook` skills define the record; the vendored validator
+  takes `--strict` to fail on warnings.
 
 ## Kernel and debugger
 
 Two additions cover work that outlives one tool call: a session-scoped Python kernel, and a DAP
-debugger for Python and C/C++.
+debugger for Python and C/C++. The kernel plugin's `opencode.jsonc` entry is commented out for now
+(see the install step); the debugger is active.
 
 - **`kernel`** runs one Python cell per call in a persistent Jupyter kernel owned by
   `plugin-src/kernel/` (plugin + `host.py`). State persists across calls and compaction, each

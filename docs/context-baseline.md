@@ -1,5 +1,7 @@
 # OpenCode context baseline
 
+*Historical snapshot of the pre-roles configuration; numbers below are not current.*
+
 Measured on 2026-12-11 with OpenCode 2.3.2 against the worktree config at
 `/home/figelbrink/src/opencode-config-next` (commit `6379449`).
 

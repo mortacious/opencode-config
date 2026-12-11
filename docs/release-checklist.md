@@ -1,6 +1,6 @@
 # Release checklist: next/roles-notebook
 
-Branch `next/roles-notebook`, HEAD `861c18f`, 2026-12-11. Merge target: live `~/.config/opencode` on `main` at `6379449` plus the untracked `opencode-integration-plan.md`.
+Branch `next/roles-notebook`, evidence snapshot at `861c18f`; branch tip `5e83c3b`; 44 commits since `6379449` (2026-12-11). Merge target: live `~/.config/opencode` on `main` at `6379449` plus the untracked `opencode-integration-plan.md`.
 
 Legend: `met` = evidence in this tree (file:line, sha, or command result); `partial` = code/test evidence but the live behavior is unverified; `unverified` = needs a live run; `n/a` = decision recorded.
 
@@ -30,7 +30,7 @@ Legend: `met` = evidence in this tree (file:line, sha, or command result); `part
 | O20 | No Claude token file read; `claude -p` runs in an empty dir; deny rules block secrets | met | `mcp-servers/counsel/backends/claude.py:140-161` (subscription auth, only pops `ANTHROPIC_API_KEY`, popen cwd = configured empty dir); `counsel.json` `deny_roots` includes `~/.config/opencode/secrets`; `server.py:170-178` path deny checks | none (code review accepted) |
 | O21 | One named project's `.plans` migration reviewed before writing; old files archived | n/a | User decision 2026-12-11: config repos only, no named-project migration; plan 7.2 `[ASK]` remains open | none |
 | O22 | Live config untouched until the approved merge | met | `git -C ~/.config/opencode status --porcelain` -> only `?? opencode-integration-plan.md` | none |
-| O23 | Advisor removed everywhere; grep only historical notes; validator and npm green | met | `grep -rni advisor` -> only historical doc lines (`docs/context-baseline.md:136,157`), the counsel "advisor" prompt (`counsel.json:52`, `backends/common.py:8`), and `skills/research-lab-notebook/SKILL.md:112`; no `agents/advisor.md`, no advisor-bridge, no `/advise`; validator 19/0 and npm 465/465 | none |
+| O23 | Advisor removed everywhere; grep only historical notes; validator and npm green | met | `grep -rni advisor` -> only historical doc lines (`docs/context-baseline.md:136,157`), the counsel "advisor" prompt (`counsel.json:52`, `backends/common.py:8`), and `skills/research-lab-notebook/SKILL.md:112`, plus the known advisor-word test hit (`mcp-servers/counsel/tests/test_lumo.py:49`); no `agents/advisor.md`, no advisor-bridge, no `/advise`; validator 19/0 and npm 465/465 | none |
 | O24 | `/counsel` sends a <=~40-line advise brief; answer shape; secret refused | partial | `commands/counsel.md:7` (brief sources, `mode="advise"`, `need` >= 20 chars); `counsel.json:52`; `server.py:746,752` `refused_secret` | run `/counsel` in default with a fake `sk-` key |
 | O25 | Counsel is last resort; `need_required`; one call for a real gap; usage log has no text | partial | `agents/orchestrator.md:344-348`; `server.py:99-101` (`need` >= 20 chars); `test_server.py:283-287` (`need_required`); `server.py:118-125` logs date/mode/backend/need_length only | route a web-answerable question and a true gap |
 | O26 | Spread: 3 queries to 3 providers in parallel, duplicates merged, <=20 results, excerpts <=250 | partial | `mcp-servers/web/server.py:47` `MAX_EXCERPT_CHARS = 250`, `:568` excerpt cut; tests `test_spread_assigns_one_provider_per_query_in_parallel`, `test_dedupe_normalizes_urls_and_fuses_ranks`; `web.json` maxResultsTotal 20 | needs `secrets/exa_api_key` and `secrets/parallel_api_key` for 3 providers |
@@ -110,11 +110,14 @@ Launch each agent in a fresh session and measure first-request input per plan 1.
 1. User: confirm O1 and give explicit merge OK. The live tree stays untouched until then (O22).
 2. User: merge in the live config with `git -C ~/.config/opencode merge --no-ff next/roles-notebook` (sidekick only through a fusion-commit spec that names the merge).
 3. Copy `.plans/next-roles-notebook.md` into the live `.plans/`; move the old live root logs (`main.md`, `main-archive.md`, `feature-*.md`, `vault-primary.md`) into `.plans/archive/<date>/`; nothing deleted (O21 decision: config repos only).
-4. Preserve untracked state: `secrets/` symlink, `.venv`, `.venv-web`, `.venv-ddgs`, `.active-profile`, plugin `node_modules`, `service.json`, `lumo-tamer/` (all gitignored).
-5. Run `./install.sh` in the live config (no `--no-path-links`); it installs counsel/web/ddgs deps and refreshes `bin/opencode-profile` on PATH.
-6. User: switch with `opencode-profile switch <name>` or `/profile`; confirm roles sync and the model pins.
-7. Verify MCP command paths now resolve to the live config: `bin/mcp-web`, `bin/mcp-counsel`, and the `opencode.jsonc` entries hardcode `{env:HOME}/.config/opencode`; restart the server.
-8. User: post-merge smoke - fresh session shows the role table, `/counsel` and `/handoff` exist, `websearch` is gone, and lab-notebook injection works in the pilot.
+4. In the LIVE tree, run `node scripts/validate-config.mjs` and `node scripts/roles-sync.mjs --check --all`. Note: check 9 fails between merge and archive because the live root logs `main.md` (10053 B) and `feature-advisor-bridge.md` (7645 B) exceed the 6144 B budget; step 3 archives them first.
+5. Preserve untracked state: `secrets/` symlink, `.venv`, `.venv-web`, `.venv-ddgs`, `.active-profile`, plugin `node_modules`, `service.json`, `lumo-tamer/` (all gitignored).
+6. Run `./install.sh` in the live config (no `--no-path-links`); it installs counsel/web/ddgs deps and refreshes `bin/opencode-profile` on PATH.
+7. User: switch with `opencode-profile switch <name>` or `/profile`; confirm roles sync and the model pins.
+8. Verify MCP command paths now resolve to the live config: `bin/mcp-web`, `bin/mcp-counsel`, and the `opencode.jsonc` entries hardcode `{env:HOME}/.config/opencode`; restart the server.
+9. User: post-merge smoke - fresh session shows the role table, `/counsel` and `/handoff` exist, `websearch` is gone, and lab-notebook injection works in the pilot. Actually invoke `/handoff` and check the log for `handoff_start` registration; invoke `/counsel` and confirm its MCP tools resolve; confirm the log shows `[notebook] context hook registered`.
+
+After merge, the orphaned ignored `plugin-src/advisor-bridge/node_modules/` can be removed.
 
 ## Sign-off
 Merged by: ____  Date: ____  Notes:

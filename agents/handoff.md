@@ -12,9 +12,47 @@ permissions:
   - action: read
     resource: ".env*"
     effect: deny
+  # Read-only git families: the handoff writer needs the current branch, log,
+  # status, diff, show, and rev-parse only. The plan log is read with the read
+  # tool.
   - action: shell
-    resource: "*"
+    resource: "git branch --show-current*"
     effect: allow
+  - action: shell
+    resource: "git log*"
+    effect: allow
+  - action: shell
+    resource: "git status*"
+    effect: allow
+  - action: shell
+    resource: "git diff*"
+    effect: allow
+  - action: shell
+    resource: "git show*"
+    effect: allow
+  - action: shell
+    resource: "git rev-parse*"
+    effect: allow
+  # Close the write and branch-mutation escapes those allows would otherwise
+  # open; keep these after the allows (findLast wins).
+  - action: shell
+    resource: "* --output=*"
+    effect: deny
+  - action: shell
+    resource: "git branch -D*"
+    effect: deny
+  - action: shell
+    resource: "git branch -d*"
+    effect: deny
+  - action: shell
+    resource: "git branch -f*"
+    effect: deny
+  - action: shell
+    resource: "git branch -m*"
+    effect: deny
+  - action: shell
+    resource: "git branch -M*"
+    effect: deny
   # Secrets: the hidden writer never reads credential files, even through
   # shell.
   - action: shell
@@ -24,7 +62,7 @@ permissions:
     resource: "cat *.env*"
     effect: deny
   # Write escapes: the hidden writer must not write through shell. These come
-  # after the blanket allow because permissions evaluate findLast.
+  # after the git allows because permissions evaluate findLast.
   - action: shell
     resource: "find* -delete*"
     effect: deny
@@ -78,8 +116,7 @@ permissions:
     resource: "*>*"
     effect: deny
   # The handoff writer never commits, pushes, or touches worktrees. These
-  # denies come after the blanket shell allow because permissions evaluate
-  # findLast, and every non-committer with a blanket allow must deny them.
+  # denies stay after the git allows as defense in depth (findLast wins).
   - action: shell
     resource: "git commit*"
     effect: deny

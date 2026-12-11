@@ -160,8 +160,8 @@ else
     echo "OK: mcp-dblp installed in $VENV_DIR."
   fi
   # counsel MCP: explicit counsel through the Lumo and Claude CLIs. It shares
-  # the dblp venv because both target the mcp 1.x line; PyYAML is its only
-  # additional direct dependency.
+  # the dblp venv because both target the mcp 1.x line; its own requirements.txt
+  # pins the mcp package it needs (no YAML dependency).
   if [ -d "$CONFIG_DIR/mcp-servers/counsel" ]; then
     echo "Installing counsel MCP deps into $VENV_DIR ..."
     if ! uv pip install --python "$VENV_DIR/bin/python" -r "$CONFIG_DIR/mcp-servers/counsel/requirements.txt" >/dev/null 2>&1; then
@@ -334,6 +334,32 @@ if ! ( cd "$CONFIG_DIR/plugin-src/handoff-bridge" && npm install --no-audit --no
   echo "WARNING: failed to install handoff-bridge plugin deps; the plugin will not load." >&2
 else
   echo "OK: handoff-bridge plugin deps installed."
+fi
+
+# --- notebook plugin package (plugin-src/notebook) ---
+# Registered in opencode.jsonc "plugins" as "./plugin-src/notebook". It is a
+# local plugin package with its own dependency (@opencode/plugin), resolved
+# from its own node_modules - so it needs its own install step here. The
+# lockfile is intentionally not generated (--no-package-lock), so the live
+# tree stays clean.
+echo "Installing notebook plugin deps (plugin-src/notebook)..."
+if ! ( cd "$CONFIG_DIR/plugin-src/notebook" && npm install --no-audit --no-fund --no-package-lock ); then
+  echo "WARNING: failed to install notebook plugin deps; the plugin will not load." >&2
+else
+  echo "OK: notebook plugin deps installed."
+fi
+
+# --- tool-diet plugin package (plugin-src/tool-diet) ---
+# Registered in opencode.jsonc "plugins" as "./plugin-src/tool-diet". It is a
+# local plugin package with its own dependency (@opencode/plugin), resolved
+# from its own node_modules - so it needs its own install step here. The
+# lockfile is intentionally not generated (--no-package-lock), so the live
+# tree stays clean.
+echo "Installing tool-diet plugin deps (plugin-src/tool-diet)..."
+if ! ( cd "$CONFIG_DIR/plugin-src/tool-diet" && npm install --no-audit --no-fund --no-package-lock ); then
+  echo "WARNING: failed to install tool-diet plugin deps; the plugin will not load." >&2
+else
+  echo "OK: tool-diet plugin deps installed."
 fi
 
 # --- kernel plugin package (plugin-src/kernel) ---

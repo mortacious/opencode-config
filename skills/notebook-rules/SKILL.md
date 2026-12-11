@@ -1,6 +1,6 @@
 ---
 name: notebook-rules
-description: Use with research-lab-notebook in this Fusion setup: who writes what, the write threshold, budgets, consolidation, and research-question changes.
+description: "Use with research-lab-notebook in this Fusion setup: who writes what, the write threshold, budgets, consolidation, and research-question changes."
 disable-model-invocation: true
 ---
 

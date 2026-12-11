@@ -31,6 +31,8 @@ import { fileURLToPath } from "node:url";
 
 import { Plugin } from "@opencode/plugin";
 
+import { createChangelogHintHandler, installBudgetGuard } from "./lib/budget.js";
+
 const MARKER = "notebook";
 
 // index.js lives at <config>/plugin-src/notebook/index.js, so two levels up is
@@ -303,13 +305,46 @@ export default Plugin.define({
       getSession: (args) => ctx.session.get(args),
     });
 
-    const registration = await ctx.session.hook("context", onContext);
+    const registrations = [];
+    const contextRegistration = await ctx.session.hook("context", onContext);
+    registrations.push(contextRegistration);
     console.log(
       "[notebook] context hook registered (lab-notebook/ snapshot for the configured agents)",
     );
 
+    const getSession = (args) => ctx.session.get(args);
+
+    // Budget guard: wrap write/edit/patch so a notebook file cannot grow past
+    // its configured line budget or line length. The guard checks the target
+    // path relative to the session's project directory, so it applies to any
+    // session editing a notebook path, not only to injected agents.
+    if (ctx.tool && typeof ctx.tool.transform === "function") {
+      registrations.push(
+        await ctx.tool.transform((editor) =>
+          installBudgetGuard({ editor, configDir: CONFIG_DIR, getSession }),
+        ),
+      );
+    } else {
+      console.warn(
+        "[notebook] tool transform unavailable; the notebook budget guard is not active",
+      );
+    }
+
+    // Rotation hint: after a successful write/edit of an over-long
+    // CHANGELOG.md, append a hint to the tool result (never block the call).
+    if (ctx.tool && typeof ctx.tool.hook === "function") {
+      registrations.push(
+        await ctx.tool.hook(
+          "execute.after",
+          createChangelogHintHandler({ configDir: CONFIG_DIR, getSession }),
+        ),
+      );
+    }
+
     return async () => {
-      await registration?.dispose?.();
+      for (const registration of registrations) {
+        await registration?.dispose?.();
+      }
     };
   },
 });

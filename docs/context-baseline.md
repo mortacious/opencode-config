@@ -285,3 +285,16 @@ was available.
 Two orchestrator as-is sessions are listed because the probe and a
 `--print-logs` rerun were both 16058 tokens; the table uses one of them. No
 blocked cells: every launch exited 0 and answered `OK`.
+
+## After the prompt diet (0ecae75)
+
+| Agent | Before input | After input | Delta | After cache read |
+|---|---|---|---|---|
+| orchestrator | 16736 | 8840 | -7896 | 0 |
+| sidekick | 15066 | 9907 | -5159 | 0 |
+| analyst | 13082 | 9458 | -3624 | 0 |
+| reviewer | 13217 | 7429 | -5788 | 0 |
+
+Method: isolated XDG config copied from 0ecae75; same scratch project and prompts as the baseline. Visible skills: 5 (10 hidden by disable-model-invocation). Permission brief: 6 lines. Tool matrix: resource-"*" denies hide unneeded families; `execute` stays allowed.
+Caveats: no blocked cell. Profile difference: the copied `.active-profile` resolves `/tmp/opencode/scratch` to `cheap-local` (no global record), so the orchestrator's injected role table used cheap-local model names; the runs still used the base `opencode.jsonc` pins (`opencode-go/deepseek-v4.1-flash#max`) and no `OC_PROFILE` was set.
+The tool matrix removed the most context: the `resource: "*"` denies stop unneeded MCP tool families from being advertised, and tool definitions were the dominant block in the baseline. The slimmer `AGENTS.md` (127 -> 22 lines) and the 5-entry visible skill catalog account for the rest; the same-session follow-up still caches (orchestrator 36 input / 8832 cache read, sidekick 1739 / 9856, analyst 759 / 9344, reviewer 825 / 7424).

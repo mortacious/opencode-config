@@ -1,6 +1,7 @@
 ---
 name: plan-review
 description: Use when reviewing an implementation plan before execution - checking that decisions are sourced, the plan is complete, and its tasks are actionable. Reports findings as blocker / concern / nit against the plan's own steps. Do not use for auditing a code diff (use fusion-code-review) or for executing the plan.
+disable-model-invocation: true
 ---
 
 # Plan Review

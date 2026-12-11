@@ -1,6 +1,7 @@
 ---
 name: fusion-delegation-spec
 description: Use when delegating work in the Fusion two-agent setup - writing a task spec for sidekick, analyst, or reviewer, choosing which specialist owns a piece of work, sizing what to hand off, scheduling parallel dispatches, or judging whether a returned change is really done. Assumes you are the primary agent holding the plan; do not use when you are the executor applying a spec.
+disable-model-invocation: true
 ---
 
 # Fusion Delegation Spec

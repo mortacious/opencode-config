@@ -77,6 +77,7 @@ const TOOL_ACTION_RE =
 
 const PLAN_LOG_LIMIT = 10240;
 const SKILL_DESCRIPTION_LIMIT = 1024;
+const VISIBLE_SKILL_DESCRIPTION_LIMIT = 200;
 const AGENT_FRONTMATTER_KEYS = new Set(['description', 'mode', 'permissions']);
 
 // A `{ "disabled": true }` entry removes a built-in agent from the config and
@@ -727,6 +728,40 @@ check('every skills/<dir>/SKILL.md exists with matching name and short descripti
     }
   }
   return summarize(bad, `${skillDirs.length} skills valid`);
+});
+
+check(`every model-visible skill description starts with "Use when" and is at most ${VISIBLE_SKILL_DESCRIPTION_LIMIT} characters`, () => {
+  const dir = path.join(ROOT, 'skills');
+  if (!isDir(dir)) return { ok: false, reason: 'skills/ directory not found' };
+  const skillDirs = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter((entry) => entry.isDirectory() && !skipDir(entry.name))
+    .map((entry) => entry.name)
+    .sort();
+  const bad = [];
+  let visible = 0;
+  for (const name of skillDirs) {
+    const file = path.join(dir, name, 'SKILL.md');
+    if (!isFile(file)) continue; // reported by the skill frontmatter check
+    let fm;
+    try {
+      fm = parseFrontmatter(readText(file));
+    } catch {
+      continue; // reported by the skill frontmatter check
+    }
+    if (!fm) continue; // reported by the skill frontmatter check
+    if (fm.values['disable-model-invocation'] === true) continue;
+    visible += 1;
+    const description = fm.values.description;
+    if (typeof description !== 'string' || !description.startsWith('Use when')) {
+      bad.push(`${name}: visible skill description must start with "Use when"`);
+    } else if (description.length > VISIBLE_SKILL_DESCRIPTION_LIMIT) {
+      bad.push(
+        `${name}: visible description ${description.length} chars > ${VISIBLE_SKILL_DESCRIPTION_LIMIT}`,
+      );
+    }
+  }
+  return summarize(bad, `${visible} model-visible skills have "Use when" descriptions`);
 });
 
 check('ASCII-only across agents/, skills/, AGENTS.md, opencode.jsonc, scripts/*.mjs, scripts/*.sh, plugin-src/**/*.{js,mjs,py}', () => {

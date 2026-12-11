@@ -1,6 +1,6 @@
 ---
 name: fusion-workflow
-description: Use when starting a session or task in the Fusion setup, or when unsure which skill applies - maps each situation to the right skill and gives the order of the workflow. Do not use as a substitute for the mapped skill's own method, and do not use for one-line edits.
+description: Use when starting a session or task in the Fusion setup, or when unsure which skill applies - maps each situation to the right skill.
 ---
 
 # Fusion Workflow

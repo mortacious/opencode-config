@@ -1,6 +1,7 @@
 ---
 name: kernel
 description: Use when a task needs persistent Python state across tool calls - data-heavy analysis, long-lived objects or loaded models, conda/venv environments, or notebook output - through the kernel tool and kernel_export. Covers interpreter selection, timeouts, reset, image outputs, and export. Do not use it for JavaScript (that stays on execute) or for one-shot shell commands.
+disable-model-invocation: true
 ---
 
 # Kernel

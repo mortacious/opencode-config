@@ -1,6 +1,7 @@
 ---
 name: fusion-plan-log
 description: Use when creating or updating a branch plan log (.plans/<branch>.md) after completing a plan step - keeps entries to a strict one-to-two-line grammar instead of a changelog. Do not use for one-off changes with no plan, or for recording detail that belongs in a commit message or a review finding.
+disable-model-invocation: true
 ---
 
 # Fusion Plan Log

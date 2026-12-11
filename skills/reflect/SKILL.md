@@ -1,6 +1,6 @@
 ---
 name: reflect
-description: Use when the user asks to learn from past sessions, improve a recurring workflow, review whether a repeated process should become a reusable skill or knowledge note, or identify what should be turned into reusable agent instructions in this config repo. Do not use for one-off debugging, broad architecture review, or speculative agent creation without workflow evidence.
+description: Use when learning from past sessions, improving a repeated workflow, or deciding what should become a reusable skill or agent instruction.
 ---
 
 # Reflect

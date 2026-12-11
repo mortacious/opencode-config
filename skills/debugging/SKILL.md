@@ -1,6 +1,7 @@
 ---
 name: debugging
 description: Use when a runtime failure, hang, or wrong value cannot be reached by print statements - Python scripts, failing tests, ROS 2 nodes, native/C++ pipelines, or a process you must inspect live - through the debugger MCP server (launch, attach, breakpoints, snapshots, stepping, logpoints). Do not use it for simple logic errors that a test or a print already settles.
+disable-model-invocation: true
 ---
 
 # Debugging

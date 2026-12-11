@@ -1,6 +1,7 @@
 ---
 name: fusion-sparring
 description: Use when the orchestrator asks for a red-team critique of a design, approach, plan, or claim - grills the weakest assumption, demands evidence, and ends with SHIP, REVISE, or REJECT. Do not use for mechanical code review, syntax checks, or general QA (use fusion-code-review), and do not use when no decision is on the line.
+disable-model-invocation: true
 ---
 
 # Fusion Sparring

@@ -1,6 +1,6 @@
 ---
 name: fusion-brainstorming
-description: Use when a new request must become a settled problem before design or planning - software features, refactors, tools or commands, changed agent behavior, and scientific work such as research questions, papers, experiments, or study design. Also use when the user asks for a design discussion. Do not use for a request carrying a complete spec or a settled research plan, a one-line mechanical change, or executing an already approved plan.
+description: Use when a new or vague request must become a settled problem before design or planning - software features, refactors, research questions, study design.
 ---
 
 # Fusion Brainstorming

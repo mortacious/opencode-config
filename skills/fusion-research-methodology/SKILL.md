@@ -1,6 +1,7 @@
 ---
 name: fusion-research-methodology
 description: Use when gathering external information - web search, documentation, library versions, papers, citations, or option comparisons - and you need the right source tool plus a source-cited report. Covers ddgs vs websearch vs the research MCP servers (semantic-scholar, arxiv, github, dblp, sourcegraph). Do not use for reading the local codebase or for making architecture decisions.
+disable-model-invocation: true
 ---
 
 # Fusion Research Methodology

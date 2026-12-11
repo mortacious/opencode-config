@@ -1,6 +1,7 @@
 ---
 name: fusion-planning
 description: Use when the orchestrator hands you a settled design summary and asks for an implementation or research plan - turns settled decisions into an ordered, verifiable plan without re-litigating them. Do not use when the problem is still unsettled (settle it with fusion-brainstorming first), for executing the plan, or for auditing a finished diff.
+disable-model-invocation: true
 ---
 
 # Fusion Planning

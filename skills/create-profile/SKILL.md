@@ -1,6 +1,6 @@
 ---
 name: create-profile
-description: Use ONLY when editing or creating opencode profiles under profiles/ via the `opencode-profile` tool - creating a new profile from scratch, forking an existing one (optionally with a model swap), deleting, or renaming profiles. Trigger on phrases like "create a profile", "fork profile", "new profile with model", "switch models cheap", "rename profile", "delete profile". Do not use for editing opencode.jsonc directly, for installing external project-local bundles, or for project-local .opencode/ work.
+description: Use when creating, forking, renaming, or deleting an opencode profile under profiles/ - not for editing opencode.jsonc directly.
 ---
 
 # Create / fork / delete / rename opencode profiles

@@ -155,3 +155,133 @@ arrays; they are not tool counts.
 - The advisor agent was not measured; the task scoped four agents.
 - The scratch project has no `AGENTS.md` or skills, so the numbers reflect the
   config-root instructions and tool definitions, not project-local context.
+
+## Prompt-diet experiments
+
+Measured on 2026-12-12 with OpenCode 2.3.2 against a copy of the worktree
+config at commit `a8393a2` (the copy was made before `a7e00e9` landed; both
+arms of every experiment share that same prompt, so the deltas are unaffected
+by the later `AGENTS.md`/`REPO.md` edit). The resolved model for every run was
+the default-profile pin `opencode-go/deepseek-v4.1-flash#max`, confirmed with
+`opencode --standalone session export`; no `--model` was passed.
+
+These experiments isolate the prompt cost of the tool surface, not of the
+agent prompt: each pair differs only by one appended permission rule in the
+temporary copy.
+
+### Method
+
+The worktree was copied out of the live config so the measurements could not
+touch the worktree or the live config root:
+
+```bash
+mkdir -p /tmp/opencode/exp-config /tmp/opencode/oc-exp/config
+rsync -a --exclude .git --exclude node_modules --exclude '.venv*' \
+  --exclude lumo-tamer --exclude secrets --exclude .plans \
+  /home/figelbrink/src/opencode-config-next/ /tmp/opencode/exp-config/
+ln -s /home/figelbrink/src/opencode-config-next/node_modules /tmp/opencode/exp-config/node_modules
+ln -s /home/figelbrink/src/opencode-config-next/secrets /tmp/opencode/exp-config/secrets
+ln -sfn /tmp/opencode/exp-config /tmp/opencode/oc-exp/config/opencode
+```
+
+Auth stayed in the default data dir, so no login was performed. Every run used
+the baseline launch shape, one fresh session per arm, in the empty scratch
+project:
+
+```bash
+cd /tmp/opencode/scratch
+XDG_CONFIG_HOME=/tmp/opencode/oc-exp/config opencode --standalone run --auto \
+  --format json --agent <agent> "Reply with OK." \
+  > /tmp/opencode/exp-runs/<run>.json 2> /tmp/opencode/exp-runs/<run>.err
+```
+
+The first-request prompt size was parsed from the first `step_finish` event of
+the JSON stream:
+
+```bash
+node -e '
+const fs=require("fs");
+const lines=fs.readFileSync(process.argv[1],"utf8").trim().split("\n");
+for(const line of lines){const e=JSON.parse(line);
+  if(e.type==="step_finish"){console.log(JSON.stringify(e.part.tokens));break}}
+' /tmp/opencode/exp-runs/<run>.json
+```
+
+`tokens.input` is reported by the provider; `tokens.cache.read` is a prefix
+cache hit. Because the provider may serve the same prompt partly from cache,
+the table reports `input + cache.read` as the prompt size and shows both
+columns; the delta is computed on that total. One debugger-deny run reported
+1152 cached tokens and its rerun reported 0, both totalling 13453, so the
+total is the stable quantity.
+
+The permission rule was appended to the frontmatter array in the temporary
+copy only, before the closing `---`:
+
+- Experiment 1 (`agents/sidekick.md`):
+  `{action: "debugger_*", resource: "*", effect: "deny"}`
+- Experiment 2 (`agents/orchestrator.md`):
+  `{action: "execute", resource: "*", effect: "deny"}`
+
+### How `resource: "*"` differs from a narrower deny
+
+This is confirmed in the installed OpenCode 2.3.2 bundle
+(`/home/figelbrink/.local/lib/node_modules/@opencode/cli/bin/opencode.exe`).
+`Tool.snapshot` builds the advertised tool definitions and skips a tool when
+this predicate is true:
+
+```js
+var jc=(e,r)=>{let s=r.findLast((i)=>xw(e,i.action));return s?.resource==="*"&&s.effect==="deny"}
+```
+
+The snapshot loop applies it to each tool's permission key and the agent's
+permission array (`if(jc(Ce.options?.permission??we,L))continue`). So a `deny`
+whose last matching action rule carries `resource: "*"` removes the tool from
+the advertised definitions entirely; a narrower deny (a concrete resource, not
+`"*"`) is not matched by `jc`, the definition stays advertised, and only the
+call is rejected at permission evaluation time. For `execute`, the same
+predicate disables Code Mode for the agent (`jc("execute", permissions)`
+returns an `ExecutionFailure` before tool execution).
+
+### Results
+
+| Experiment | Agent (default pin) | Permission appended | Req 1 input | Req 1 cache.read | Prompt total | Delta |
+|---|---|---|---|---|---|---|
+| 1. Deny hides tools | sidekick | none (as-is) | 14683, 14683 | 0, 0 | 14683 | - |
+| 1. Deny hides tools | sidekick | `debugger_*` deny on `"*"` | 12301 / 13453 | 1152 / 0 | 13453 | -1230 |
+| 2. Code Mode | orchestrator | none (as-is) | 16058, 16058 | 0, 0 | 16058 | - |
+| 2. Code Mode | orchestrator | `execute` deny on `"*"` | 43948, 43948, 43948 | 0, 0, 0 | 43948 | +27890 |
+| 3. Debugger family cost | sidekick | (experiment 1 delta) | - | - | 1230 | vs 1500 threshold |
+
+Experiment 1: hiding the debugger tool family saves 1230 tokens (14683 as-is
+minus 13453 with the deny), measured twice per arm. Experiment 3 uses the same
+number against the plan's 1500-token threshold: the debugger family is 270
+tokens below the threshold.
+
+Experiment 2: denying Code Mode raises the orchestrator prompt from 16058 to
+43948 tokens, so Code Mode is worth 27890 tokens of prompt for this agent -
+the largest single lever found. The run still succeeded: exit code 0, output
+`OK`. Three deny runs (with `--print-logs` at info, debug, and trace) all
+reported 43948 input tokens with no cache read.
+
+### Tool-list exposure
+
+The JSON stream and `--print-logs` (info, debug, and trace) do not expose the
+per-request advertised tool definitions; the logs only report MCP connection
+counts (github 23, codegraph 1, dblp 7, semantic-scholar 9, debugger 29,
+ddgs 6, arxiv 4, pdf-mcp 13). The token deltas above are therefore the
+measured evidence, and the bundle predicate quoted above is the source
+confirmation of the mechanism. No API for listing the advertised definitions
+was available.
+
+### Runs
+
+| Arm | Session |
+|---|---|
+| 1 sidekick as-is | `ses_d9a6b4e04ffeeB2LfTKcbONRSv`, `ses_d9a674198ffeldGuVpVxV8eEH3` |
+| 1 sidekick debugger deny | `ses_d9a6a72beffe1vpHx9zuwjTMp3`, `ses_d9a66fdbbffeSZOFvXHuZxqxmW` |
+| 2 orchestrator as-is | `ses_d9a6bea4affeaG0ogo1AAu2UI0`, `ses_d9a694b1cffeqXJhCifGksqIOr` |
+| 2 orchestrator execute deny | `ses_d9a699465ffeqK0GtcTmkF0zNn`, `ses_d9a680213ffePSWTWpE3dffWeR`, `ses_d9a67ba5fffeMhEHoc433plSQd` |
+
+Two orchestrator as-is sessions are listed because the probe and a
+`--print-logs` rerun were both 16058 tokens; the table uses one of them. No
+blocked cells: every launch exited 0 and answered `OK`.

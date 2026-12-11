@@ -25,11 +25,10 @@
 // unchanged workspace is served from cache and the system prefix stays
 // stable; a changed file is re-read on the next request.
 
-import { execFile } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
 
 import { Plugin } from "@opencode/plugin";
 
@@ -320,8 +319,6 @@ const VALIDATOR_TIMEOUT_MS = 60000;
 const VALIDATOR_OUTPUT_MAX = 2000;
 const WALK_SKIP_DIRS = new Set(["node_modules", ".git"]);
 
-const execFileAsync = promisify(execFile);
-
 function errorText(err) {
   if (err && typeof err.message === "string" && err.message !== "") {
     return err.message;
@@ -340,11 +337,14 @@ function promptText(prompt) {
 }
 
 // Accepts "status" and "validate", with or without a leading "/notebook".
-// Anything else returns null, which the caller answers with the usage line.
+// A bare command defaults to status; anything else returns null, which the
+// caller answers with the usage line.
 export function parseNotebookCommand(text) {
-  let rest = typeof text === "string" ? text.trim() : "";
+  if (typeof text !== "string") return null;
+  let rest = text.trim();
   const leading = /^\/?notebook(?=\s|$)/.exec(rest);
   if (leading) rest = rest.slice(leading[0].length).trim();
+  if (rest === "") return "status";
   if (rest === "status" || rest === "validate") return rest;
   return null;
 }
@@ -417,6 +417,17 @@ export function expandPattern(directory, pattern) {
     base = join(base, segments[index]);
     index += 1;
   }
+  if (index === segments.length) {
+    try {
+      if (fs.statSync(base).isFile()) {
+        const relPath = relativePath(directory, base);
+        return relPath ? [relPath] : [];
+      }
+    } catch {
+      // missing exact path: no match
+    }
+    return [];
+  }
   if (!isDirectory(base)) return [];
   const matches = [];
   walkFiles(base, (full) => {
@@ -484,36 +495,32 @@ function clampValidatorOutput(text) {
   return text.slice(0, VALIDATOR_OUTPUT_MAX - 3) + "...";
 }
 
-async function validateReply(directory, configDir) {
+function validateReply(directory, configDir) {
   const script = join(configDir, VALIDATOR_SCRIPT);
   if (!fs.existsSync(script)) {
     return "notebook validate: validator script not found at " + script;
   }
-  let code = 0;
-  let output = "";
-  try {
-    const result = await execFileAsync(
-      "python3",
-      [script, directory, "--strict"],
-      { timeout: VALIDATOR_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 },
-    );
-    output = result.stdout + result.stderr;
-  } catch (err) {
-    if (err && err.code === "ENOENT") {
+  const result = spawnSync("python3", [script, directory, "--strict"], {
+    timeout: VALIDATOR_TIMEOUT_MS,
+    encoding: "utf8",
+  });
+  if (result.error) {
+    if (result.error.code === "ENOENT") {
       return "notebook validate: python3 not found; cannot run the validator";
     }
-    if (err && err.killed) {
+    if (result.error.code === "ETIMEDOUT") {
       return (
         "notebook validate: timed out after " +
         Math.round(VALIDATOR_TIMEOUT_MS / 1000) +
         " s"
       );
     }
-    code = err && typeof err.code === "number" ? err.code : "unknown";
-    output = String(err && err.stdout ? err.stdout : "") +
-      String(err && err.stderr ? err.stderr : "");
+    return "notebook validate: " + errorText(result.error);
   }
-  const combined = clampValidatorOutput(output.trim());
+  const code = result.status === null ? "unknown" : result.status;
+  const combined = clampValidatorOutput(
+    (String(result.stdout || "") + String(result.stderr || "")).trim(),
+  );
   return "notebook validate: exit " + code + (combined ? "\n" + combined : "");
 }
 
@@ -554,7 +561,7 @@ export async function runNotebookCommand(prompt, options = {}) {
     if (action === "status") {
       return statusReply(directory, options.configDir || CONFIG_DIR);
     }
-    return await validateReply(directory, options.configDir || CONFIG_DIR);
+    return validateReply(directory, options.configDir || CONFIG_DIR);
   } catch (err) {
     return "notebook: " + errorText(err);
   }

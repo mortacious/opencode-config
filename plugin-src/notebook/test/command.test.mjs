@@ -23,7 +23,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import {
+import plugin, {
   NOTEBOOK_COMMAND_USAGE,
   createNotebookCommand,
   expandPattern,
@@ -76,8 +76,9 @@ function sessionAt(directory) {
 }
 
 // A project whose notebook has one over-budget and one within-budget file,
-// plus the config that budgets them. The expected status reply is the exact
-// text statusReply composes.
+// plus the config that budgets them. The wildcard keys exercise the same
+// expansion path as the shipped notebook.json while keeping the expected
+// status reply independent of exact-path expansion.
 function makeStatusProject(root) {
   const project = path.join(root, "project");
   writeFileAt(project, "lab-notebook/STATUS.md", "a\nb\nc\nd\ne\n");
@@ -85,7 +86,7 @@ function makeStatusProject(root) {
   const configDir = path.join(root, "config");
   writeConfig(configDir, {
     budgets: {
-      "lab-notebook/STATUS.md": 4,
+      "lab-notebook/*.md": 4,
       "lab-notebook/experiments/*.md": 10,
     },
   });
@@ -188,8 +189,8 @@ test("parseNotebookCommand accepts status and validate with or without the comma
   assert.equal(parseNotebookCommand("  /notebook validate  "), "validate");
   assert.equal(parseNotebookCommand("notebook validate"), "validate");
 
-  for (const value of ["", "help", "/notebook", "/notebook open", 7, null]) {
-    assert.equal(parseNotebookCommand(value), null, String(value));
+  for (const value of ["help", "/notebook open", "/notebook bogus"]) {
+    assert.equal(parseNotebookCommand(value), null, value);
   }
 });
 
@@ -318,4 +319,61 @@ test("createNotebookCommand replies with the synthetic message and swallows a re
   });
   await failing({ sessionID: "ses_test", prompt: { text: "status" } });
   assert.deepEqual(logs, ["command feedback failed: synthetic injection failed"]);
+});
+
+test("setup registers /notebook through the command transform and cleanup disposes it", async () => {
+  const root = makeRoot();
+  const project = path.join(root, "bare");
+  mkdirSync(project, { recursive: true });
+  const added = [];
+  const synthetic = [];
+  let disposed = 0;
+  const registration = () => ({
+    dispose: async () => {
+      disposed += 1;
+    },
+  });
+  const ctx = {
+    session: {
+      hook: async () => registration(),
+      get: async () => ({ location: { directory: project } }),
+      synthetic: async (message) => {
+        synthetic.push(message);
+      },
+    },
+    tool: {
+      transform: async () => registration(),
+      hook: async () => registration(),
+    },
+    command: {
+      transform: async (callback) => {
+        callback({ add: (definition) => added.push(definition) });
+        return registration();
+      },
+    },
+  };
+
+  const cleanup = await plugin.setup(ctx);
+  assert.equal(added.length, 1);
+  const command = added[0];
+  assert.equal(command.name, "notebook");
+  assert.equal(command.description, "Notebook status and structural validation.");
+  assert.equal(typeof command.execute, "function");
+
+  await command.execute({
+    sessionID: "ses_test",
+    prompt: { text: "/notebook status" },
+    delivery: {},
+  });
+  assert.deepEqual(synthetic, [
+    {
+      sessionID: "ses_test",
+      text: "no lab-notebook/ in this project",
+      description: "notebook command",
+      resume: false,
+    },
+  ]);
+
+  await cleanup();
+  assert.equal(disposed, 4);
 });

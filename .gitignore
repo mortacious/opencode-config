@@ -12,6 +12,8 @@ __pycache__/
 
 # local API keys ({file:secrets/*} in opencode.jsonc) - never commit
 secrets/
+# a `secrets` symlink at a worktree root (points at the live config's dir)
+/secrets
 
 # oc wrapper active-profile (machine-local)
 .active-profile

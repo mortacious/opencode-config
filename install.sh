@@ -4,6 +4,18 @@
 # Idempotent: safe to re-run.
 set -euo pipefail
 
+# --- options ---
+# --no-path-links: skip the ~/.local/bin / /usr/local/bin symlink step below, so
+# this script is safe to run from a git worktree without rewriting the live PATH
+# links. Any other argument is an error.
+PATH_LINKS=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-path-links) PATH_LINKS=0 ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
 CONFIG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$CONFIG_DIR/bin"
 VENV_DIR="$CONFIG_DIR/.venv"
@@ -367,30 +379,32 @@ if [ ! -f "$PROFILE_SRC" ]; then
   echo "WARNING: bin/opencode-profile missing at $PROFILE_SRC - profile management unavailable." >&2
 else
   chmod +x "$PROFILE_SRC"
-  # Prefer ~/.local/bin (common user PATH); fall back to /usr/local/bin if writable.
-  for candidate in "$HOME/.local/bin" "/usr/local/bin"; do
-    if [ -d "$candidate" ] && [ -w "$candidate" ]; then
-      # Drop a stale 'oc' launcher symlink, but only when it points at this
-      # config's own bin/oc (never remove an unrelated file). Both sides are
-      # canonicalized so a symlinked config dir still matches.
-      if [ -L "$candidate/oc" ] && \
-        [ "$(readlink -f "$candidate/oc" 2>/dev/null)" = "$(readlink -f "$CONFIG_DIR/bin/oc" 2>/dev/null)" ]; then
-        rm -f "$candidate/oc"
-        echo "OK: removed stale 'oc' launcher symlink from $candidate."
+  if [ "$PATH_LINKS" = "1" ]; then
+    # Prefer ~/.local/bin (common user PATH); fall back to /usr/local/bin if writable.
+    for candidate in "$HOME/.local/bin" "/usr/local/bin"; do
+      if [ -d "$candidate" ] && [ -w "$candidate" ]; then
+        # Drop a stale 'oc' launcher symlink, but only when it points at this
+        # config's own bin/oc (never remove an unrelated file). Both sides are
+        # canonicalized so a symlinked config dir still matches.
+        if [ -L "$candidate/oc" ] && \
+          [ "$(readlink -f "$candidate/oc" 2>/dev/null)" = "$(readlink -f "$CONFIG_DIR/bin/oc" 2>/dev/null)" ]; then
+          rm -f "$candidate/oc"
+          echo "OK: removed stale 'oc' launcher symlink from $candidate."
+        fi
+        ln -sf "$PROFILE_SRC" "$candidate/opencode-profile"
+        echo "OK: 'opencode-profile' symlinked into $candidate."
+        if [ -f "$PROGRESS_SRC" ]; then
+          ln -sf "$PROGRESS_SRC" "$candidate/opencode-progress"
+          echo "OK: 'opencode-progress' symlinked into $candidate."
+        fi
+        break
       fi
-      ln -sf "$PROFILE_SRC" "$candidate/opencode-profile"
-      echo "OK: 'opencode-profile' symlinked into $candidate."
-      if [ -f "$PROGRESS_SRC" ]; then
-        ln -sf "$PROGRESS_SRC" "$candidate/opencode-progress"
-        echo "OK: 'opencode-progress' symlinked into $candidate."
-      fi
-      break
+    done
+    if [ ! -e "$HOME/.local/bin/opencode-profile" ] && [ ! -e "/usr/local/bin/opencode-profile" ]; then
+      echo "NOTE: no writable PATH dir found for 'opencode-profile' symlink." >&2
+      echo "  Create ~/.local/bin (mkdir -p ~/.local/bin) and add it to PATH, then re-run." >&2
+      echo "  Or invoke directly: $PROFILE_SRC" >&2
     fi
-  done
-  if [ ! -e "$HOME/.local/bin/opencode-profile" ] && [ ! -e "/usr/local/bin/opencode-profile" ]; then
-    echo "NOTE: no writable PATH dir found for 'opencode-profile' symlink." >&2
-    echo "  Create ~/.local/bin (mkdir -p ~/.local/bin) and add it to PATH, then re-run." >&2
-    echo "  Or invoke directly: $PROFILE_SRC" >&2
   fi
 fi
 
@@ -419,12 +433,17 @@ node "$CONFIG_DIR/scripts/tiers-sync.mjs" --all
 # interpreter with ipykernel, Node >= 22, and npx. The check installs nothing;
 # it reports what is missing and how to fix it. Warnings (debugpy, ptrace,
 # mcp-debugger adapters) do not fail the bootstrap; hard failures do.
-echo "Checking kernel/debugger runtime prerequisites ..."
-if ! "$CONFIG_DIR/scripts/check-runtime.sh"; then
-  echo "ERROR: kernel/debugger prerequisites are missing (see above)." >&2
-  echo "  Install ipykernel/jupyter_client in the target env, or run the check" >&2
-  echo "  against a specific env: scripts/check-runtime.sh --python <env>/bin/python" >&2
-  exit 1
+# Only run the check when the kernel plugin is enabled in opencode.jsonc.
+if grep -q '^[[:space:]]*"\./plugin-src/kernel"' "$CONFIG_DIR/opencode.jsonc"; then
+  echo "Checking kernel/debugger runtime prerequisites ..."
+  if ! "$CONFIG_DIR/scripts/check-runtime.sh"; then
+    echo "ERROR: kernel/debugger prerequisites are missing (see above)." >&2
+    echo "  Install ipykernel/jupyter_client in the target env, or run the check" >&2
+    echo "  against a specific env: scripts/check-runtime.sh --python <env>/bin/python" >&2
+    exit 1
+  fi
+else
+  echo "Kernel plugin disabled in opencode.jsonc: skipping kernel/debugger runtime check."
 fi
 
 echo "=== bootstrap complete ==="

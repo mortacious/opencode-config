@@ -1,4 +1,5 @@
 {
+  "name": "opencode",
   "engines": {
     "node": ">=22.18"
   },

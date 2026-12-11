@@ -250,12 +250,6 @@ permissions:
   - action: "debugger_hot_reload"
     resource: "*"
     effect: allow
-  - action: "advisor_start"
-    resource: "*"
-    effect: deny
-  - action: "advisor_inform"
-    resource: "*"
-    effect: deny
   # Policy: long-running commands run with background: true and resume on completion; see the Long-running commands section.
   - action: shell
     resource: "sleep *"

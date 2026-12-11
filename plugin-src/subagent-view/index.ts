@@ -64,9 +64,9 @@ function isRecordObject(value: unknown): value is Record<string, unknown> {
 }
 
 // The package-local @opencode/plugin types (2.0.21) predate
-// SessionDomain.list, while the runtime (2.3.2) exposes it (the same call
-// advisor-bridge makes). Isolate the version-skew cast in one accessor so
-// the rest of the file stays precisely typed.
+// SessionDomain.list, while the runtime (2.3.2) exposes it. Isolate the
+// version-skew cast in one accessor so the rest of the file stays precisely
+// typed.
 interface SessionListCall {
   (input?: { parentID?: string; limit?: number; cursor?: string }): Promise<unknown>;
 }

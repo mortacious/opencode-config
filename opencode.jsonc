@@ -19,10 +19,6 @@
     "./plugin-src/fusion-audit",
     "./plugin-src/fusion-bootstrap",
     "./plugin-src/fusion-channel",
-    {
-      "package": "./plugin-src/advisor-bridge",
-      "options": { "agent": "advisor", "titlePrefix": "Advisor: " }
-    },
     // Temporarily disabled 2026-12-07: the kernel plugin crashes; re-enable by uncommenting the line below.
     // "./plugin-src/kernel",
     "./plugin-src/profile-switcher",
@@ -143,10 +139,6 @@
     },
     "analyst": {
       "model": "opencode-go/deepseek-v4.1-flash#max"
-    },
-    // read-only mode:all advisor; claude-agent is an auth-store integration, not a providers block
-    "advisor": {
-      "model": "claude-agent/opus"
     },
     // Dedicated primaries replace the built-ins: disabled removes them from
     // the agent list and the TUI picker (opencode 2.3.2).

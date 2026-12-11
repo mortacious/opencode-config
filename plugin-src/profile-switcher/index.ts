@@ -99,17 +99,16 @@ import {
   type ProfileCommandDeps,
   type ProfileSwitchOutcome,
 } from "./command.js";
+import { readRoleBundle, type RoleBundle } from "./roles-view.js";
 import {
   Profile,
   type ProfileAgentModelEntry,
-  type ProfileAgentRoleEntry,
   type ProfileAppliedEntry,
   type ProfileCurrentResult,
   type ProfileListEntry,
   type ProfileListResult,
   type ProfilePopulateInput,
   type ProfilePopulateSession,
-  type ProfileRoleModelEntry,
   type ProfileSetResult,
 } from "./rpc.js";
 
@@ -783,79 +782,14 @@ export default Plugin.define({
     // profiles/<name>/roles.json (role name -> {model, description}) plus the
     // agent -> role mapping and the escalation ladder. Role names and their
     // display order are profile data, so the file's own key order is
-    // preserved. Fail-soft, never throws: a missing, unreadable, malformed, or
-    // partially invalid file returns undefined, which is the bare-profile
-    // fallback (the sidebar then renders the per-agent rows). Read locally
-    // rather than imported from another plugin (fusion-bootstrap has its own
-    // reader).
-    function currentRoles():
-      | {
-          roles: ProfileRoleModelEntry[];
-          agentRoles: ProfileAgentRoleEntry[];
-          escalation: string[];
-        }
-      | undefined {
-      try {
-        const rawText = readFileSync(
-          join(profilesDir, activeName, "roles.json"),
-          "utf8"
-        );
-        const parsed = JSON.parse(rawText) as {
-          roles?: unknown;
-          agents?: unknown;
-          escalation?: unknown;
-        };
-        const roles = parsed?.roles;
-        if (!roles || typeof roles !== "object" || Array.isArray(roles)) {
-          return undefined;
-        }
-        const entries: ProfileRoleModelEntry[] = [];
-        const roleNames = new Set<string>();
-        for (const [role, value] of Object.entries(roles)) {
-          if (!value || typeof value !== "object" || Array.isArray(value)) {
-            return undefined;
-          }
-          const entry = value as { model?: unknown; description?: unknown };
-          if (typeof entry.model !== "string" || entry.model.trim() === "") {
-            return undefined;
-          }
-          if (
-            typeof entry.description !== "string" ||
-            entry.description.trim() === "" ||
-            /[\r\n]/.test(entry.description)
-          ) {
-            return undefined;
-          }
-          roleNames.add(role);
-          entries.push({
-            role,
-            model: entry.model.trim(),
-            description: entry.description.trim(),
-          });
-        }
-        if (entries.length === 0) return undefined;
-        const agents = parsed?.agents;
-        if (!agents || typeof agents !== "object" || Array.isArray(agents)) {
-          return undefined;
-        }
-        const agentRoles: ProfileAgentRoleEntry[] = [];
-        for (const [agent, role] of Object.entries(agents)) {
-          if (typeof role !== "string" || !roleNames.has(role)) {
-            return undefined;
-          }
-          agentRoles.push({ agent, role });
-        }
-        const escalation = parsed?.escalation;
-        if (!Array.isArray(escalation)) return undefined;
-        for (const role of escalation) {
-          if (typeof role !== "string" || !roleNames.has(role)) {
-            return undefined;
-          }
-        }
-        return { roles: entries, agentRoles, escalation };
-      } catch {
-        return undefined;
-      }
+    // preserved. Fail-soft, never throws: only a missing, unreadable, or
+    // malformed file returns undefined (the bare-profile fallback, which
+    // renders the per-agent rows). A row with an empty model (an unavailable
+    // role) or an empty description stays in the bundle; it never discards
+    // the table. The reader lives in roles-view.ts so a plain-node test can
+    // exercise it without the plugin runtime.
+    function currentRoles(): RoleBundle | undefined {
+      return readRoleBundle(join(profilesDir, activeName, "roles.json"));
     }
 
     let cleanedUp = false;

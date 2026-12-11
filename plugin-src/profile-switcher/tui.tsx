@@ -43,12 +43,14 @@ import type { BoxRenderable } from "@opentui/core";
 import {
   Profile,
   type ProfileAgentModelEntry,
+  type ProfileAgentRoleEntry,
   type ProfileChangedEvent,
   type ProfileCurrentResult,
   type ProfileListResult,
   type ProfileSetResult,
   type ProfileRoleModelEntry,
 } from "./rpc.js";
+import { sidebarTable } from "./roles-view.js";
 
 function errorText(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -63,23 +65,10 @@ function degrade(what: string, err: unknown): void {
   );
 }
 
-// Graceful single-line truncation (mirrors subagent-view.tui).
-function truncate(value: string, max: number): string {
-  if (value.length <= max) return value;
-  if (max <= 3) return value.slice(0, max);
-  return value.slice(0, max - 3) + "...";
-}
-
 // The sidebar.content slot is 37 columns wide in opencode v2.3.2. Its render
 // input carries no width, so this is the value used until the root box's
 // layout measurement lands.
 const SIDEBAR_WIDTH_FALLBACK = 37;
-
-// Usable text width for a measured slot width: leave one column for the
-// scrollbar, and never go below 8 columns.
-function usableWidth(width: number): number {
-  return Math.max(8, width - 1);
-}
 
 // Debounce for the reactive open-tab reclaim (see registerTabsReclaim).
 const TAB_RECLAIM_DEBOUNCE_MS = 300;
@@ -138,6 +127,10 @@ export default Plugin.define({
     // The active profile's authored role rows, empty when the profile authors
     // no readable roles.json (the legacy per-agent fallback).
     const [roles, setRoles] = createSignal<ProfileRoleModelEntry[]>([]);
+    // The role table's supporting lines: the agent -> role defaults and the
+    // escalation ladder. Empty when the profile authors no roles.json.
+    const [agentRoles, setAgentRoles] = createSignal<ProfileAgentRoleEntry[]>([]);
+    const [escalation, setEscalation] = createSignal<string[]>([]);
 
     const rpc = context.client.rpc(Profile);
 
@@ -338,6 +331,8 @@ export default Plugin.define({
       setActive(current.active);
       setAgents(current.agents ?? []);
       setRoles(current.roles ?? []);
+      setAgentRoles(current.agentRoles ?? []);
+      setEscalation(current.escalation ?? []);
       // A window opened while another window already switched (or launched
       // with `oc <profile>`) starts with a stale cache; refresh it once here
       // so its first new session sees the active profile's models.
@@ -384,6 +379,14 @@ export default Plugin.define({
               ? (data.roles as ProfileRoleModelEntry[])
               : []
           );
+          setAgentRoles(
+            Array.isArray(data.agentRoles)
+              ? (data.agentRoles as ProfileAgentRoleEntry[])
+              : []
+          );
+          setEscalation(
+            Array.isArray(data.escalation) ? (data.escalation as string[]) : []
+          );
         }
         // A sibling window in the SAME location just switched; this window's
         // TUI agent cache is equally stale, so refresh it too (fire-and-forget:
@@ -422,6 +425,8 @@ export default Plugin.define({
             setActive(current.active);
             setAgents(current.agents ?? []);
             setRoles(current.roles ?? []);
+            setAgentRoles(current.agentRoles ?? []);
+            setEscalation(current.escalation ?? []);
           } catch {
             // background refresh is best-effort
           }
@@ -565,12 +570,15 @@ export default Plugin.define({
     }
 
     // Collapsible sidebar section: header "Profile: <active> (n)" with an
-    // arrow, and (when expanded) either the active profile's authored roles as
-    // muted "<role>  <model>" rows (roles.json), or - for a profile that authors
-    // no readable role table - one muted "<agent>  <model>" row per agent
-    // (legacy fallback). Storage key "sidebar", default collapsed, durable.
-    // With no known agents it degrades to the original static
-    // "Profile: <active>" line.
+    // arrow, and (when expanded) the active profile's authored role table
+    // (roles.json): one "<role>  <model>" row per role with "unavailable" in
+    // place of an empty model, a description line only when the measured width
+    // leaves room for one, then the escalation ladder ("a -> b -> c") and one
+    // line per agent group ("<agents>: <role>"). A profile that authors no
+    // readable role table falls back to one "<agent>  <model>" row per agent.
+    // Every line is truncated to the measured width by the row builder.
+    // Storage key "sidebar", default collapsed, durable. With no known roles
+    // or agents it degrades to the original static "Profile: <active>" line.
     function ProfileSection() {
       const [view, updateView] = context.storage.store("sidebar", {
         initial: { open: false },
@@ -586,19 +594,26 @@ export default Plugin.define({
         const measured = rootBox?.width;
         if (typeof measured === "number" && measured > 0) setWidth(measured);
       });
-      // Each role/agent row is a 2-column bullet plus a bold label plus the
-      // muted model, indented by one 2-column gap after the bullet. The model
-      // is truncated to the columns left over, so the label always stays
-      // visible and the row never exceeds the measured width.
-      function modelWidth(label: string): number {
-        return Math.max(
-          0,
-          usableWidth(width()) - 2 - label.length - 2
+      // Single source of the rendered rows, header count, escalation line,
+      // and agent groups. The bundle exists only when the active profile
+      // authors a readable roles.json; otherwise the table carries the legacy
+      // agent -> model rows. The width-aware row builder truncates every line.
+      function table() {
+        return sidebarTable(
+          roles().length > 0
+            ? {
+                roles: roles(),
+                agentRoles: agentRoles(),
+                escalation: escalation(),
+              }
+            : undefined,
+          agents(),
+          width()
         );
       }
       return (
         <Show
-          when={agents().length > 0}
+          when={table().rows.length > 0}
           fallback={
             <text fg={context.theme.text.base} wrapMode="none" truncate>
               Profile: {active()}
@@ -637,50 +652,14 @@ export default Plugin.define({
               </text>
               <text fg={context.theme.text.base} wrapMode="none" truncate>
                 <b>
-                  {"Profile: " +
-                    active() +
-                    " (" +
-                    (roles().length > 0 ? roles().length : agents().length) +
-                    ")"}
+                  {"Profile: " + active() + " (" + table().count + ")"}
                 </b>
               </text>
             </box>
             <Show when={view.open}>
-              <Show
-                when={roles().length > 0}
-                fallback={
-                  <For each={agents()}>
-                    {(entry) => (
-                      <box flexDirection="row">
-                        <text
-                          fg={context.theme.text.muted}
-                          wrapMode="none"
-                          truncate
-                        >
-                          {"- "}
-                        </text>
-                        <text
-                          fg={context.theme.text.base}
-                          wrapMode="none"
-                          truncate
-                        >
-                          <b>{entry.agent}</b>
-                        </text>
-                        <text
-                          fg={context.theme.text.muted}
-                          wrapMode="none"
-                          truncate
-                        >
-                          {"  " +
-                            truncate(entry.model, modelWidth(entry.agent))}
-                        </text>
-                      </box>
-                    )}
-                  </For>
-                }
-              >
-                <For each={roles()}>
-                  {(entry) => (
+              <For each={table().rows}>
+                {(row) => (
+                  <box flexDirection="column">
                     <box flexDirection="row">
                       <text
                         fg={context.theme.text.muted}
@@ -694,20 +673,40 @@ export default Plugin.define({
                         wrapMode="none"
                         truncate
                       >
-                        <b>{entry.role}</b>
+                        <b>{row.role}</b>
                       </text>
                       <text
                         fg={context.theme.text.muted}
                         wrapMode="none"
                         truncate
                       >
-                        {"  " +
-                          truncate(entry.model, modelWidth(entry.role))}
+                        {"  " + row.model}
                       </text>
                     </box>
-                  )}
-                </For>
+                    <Show when={row.description !== undefined}>
+                      <text
+                        fg={context.theme.text.muted}
+                        wrapMode="none"
+                        truncate
+                      >
+                        {"  " + (row.description ?? "")}
+                      </text>
+                    </Show>
+                  </box>
+                )}
+              </For>
+              <Show when={table().escalation !== undefined}>
+                <text fg={context.theme.text.muted} wrapMode="none" truncate>
+                  {table().escalation ?? ""}
+                </text>
               </Show>
+              <For each={table().groups}>
+                {(line) => (
+                  <text fg={context.theme.text.muted} wrapMode="none" truncate>
+                    {line}
+                  </text>
+                )}
+              </For>
             </Show>
           </box>
         </Show>

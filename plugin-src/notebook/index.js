@@ -25,13 +25,21 @@
 // unchanged workspace is served from cache and the system prefix stays
 // stable; a changed file is re-read on the next request.
 
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { promisify } from "node:util";
 
 import { Plugin } from "@opencode/plugin";
 
-import { createChangelogHintHandler, installBudgetGuard } from "./lib/budget.js";
+import {
+  countLines,
+  createChangelogHintHandler,
+  installBudgetGuard,
+  loadBudgetConfig,
+  relativePath,
+} from "./lib/budget.js";
 
 const MARKER = "notebook";
 
@@ -297,6 +305,298 @@ export function createContextHandler(options = {}) {
   };
 }
 
+// ---- /notebook command --------------------------------------------------
+// The server-side /notebook command reports each budgeted notebook file's
+// line count against its limit (status) or runs the vendored structural
+// validator (validate). The reply is posted as a synthetic session message,
+// the same shape the profile-switcher command uses. Everything here is
+// fail-soft: a missing notebook, a missing config, or an internal error
+// returns a short message instead of throwing into the session.
+
+export const NOTEBOOK_COMMAND_USAGE = "usage: /notebook status|validate";
+
+const VALIDATOR_SCRIPT = "skills/research-lab-notebook/scripts/validate-notebook.py";
+const VALIDATOR_TIMEOUT_MS = 60000;
+const VALIDATOR_OUTPUT_MAX = 2000;
+const WALK_SKIP_DIRS = new Set(["node_modules", ".git"]);
+
+const execFileAsync = promisify(execFile);
+
+function errorText(err) {
+  if (err && typeof err.message === "string" && err.message !== "") {
+    return err.message;
+  }
+  return String(err);
+}
+
+// The server may hand over the whole prompt or only its arguments, and this
+// OpenCode version wraps the text in a Prompt object; accept both.
+function promptText(prompt) {
+  if (typeof prompt === "string") return prompt;
+  if (prompt && typeof prompt === "object" && typeof prompt.text === "string") {
+    return prompt.text;
+  }
+  return "";
+}
+
+// Accepts "status" and "validate", with or without a leading "/notebook".
+// Anything else returns null, which the caller answers with the usage line.
+export function parseNotebookCommand(text) {
+  let rest = typeof text === "string" ? text.trim() : "";
+  const leading = /^\/?notebook(?=\s|$)/.exec(rest);
+  if (leading) rest = rest.slice(leading[0].length).trim();
+  if (rest === "status" || rest === "validate") return rest;
+  return null;
+}
+
+function escapeRegExp(text) {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function matchSegment(pattern, segment) {
+  if (pattern === "*") return true;
+  if (!pattern.includes("*")) return pattern === segment;
+  const source = pattern
+    .split("*")
+    .map(escapeRegExp)
+    .join("[^/]*");
+  return new RegExp("^" + source + "$").test(segment);
+}
+
+function matchSegments(patternParts, pathParts) {
+  if (patternParts.length === 0) return pathParts.length === 0;
+  const head = patternParts[0];
+  const rest = patternParts.slice(1);
+  if (head === "**") {
+    for (let index = 0; index <= pathParts.length; index += 1) {
+      if (matchSegments(rest, pathParts.slice(index))) return true;
+    }
+    return false;
+  }
+  if (pathParts.length === 0) return false;
+  return (
+    matchSegment(head, pathParts[0]) &&
+    matchSegments(rest, pathParts.slice(1))
+  );
+}
+
+// One budget pattern against one project-relative path. Supports "*" inside a
+// segment and "**" as any number of whole segments, so both "lab-notebook/**"
+// and ".plans/*.md" expand.
+export function matchGlob(pattern, relPath) {
+  if (typeof pattern !== "string" || typeof relPath !== "string") return false;
+  return matchSegments(pattern.split("/"), relPath.split("/"));
+}
+
+function walkFiles(baseDir, onFile) {
+  let entries;
+  try {
+    entries = fs.readdirSync(baseDir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = join(baseDir, entry.name);
+    if (entry.isDirectory()) {
+      if (WALK_SKIP_DIRS.has(entry.name)) continue;
+      walkFiles(full, onFile);
+    } else if (entry.isFile()) {
+      onFile(full);
+    }
+  }
+}
+
+// Expands a pattern against the project by walking only the literal prefix
+// before the first wildcard segment, then matching every file below it.
+export function expandPattern(directory, pattern) {
+  if (typeof pattern !== "string" || pattern === "") return [];
+  const segments = pattern.split("/");
+  let base = directory;
+  let index = 0;
+  while (index < segments.length && !segments[index].includes("*")) {
+    base = join(base, segments[index]);
+    index += 1;
+  }
+  if (!isDirectory(base)) return [];
+  const matches = [];
+  walkFiles(base, (full) => {
+    const relPath = relativePath(directory, full);
+    if (!relPath) return;
+    if (matchGlob(pattern, relPath)) matches.push(relPath);
+  });
+  return matches;
+}
+
+// Budget lookup with the same glob semantics as expansion: the longest
+// matching pattern wins, so a specific key overrides a looser wildcard.
+function findBudgetLimit(budgets, relPath) {
+  let best = null;
+  for (const [pattern, limit] of Object.entries(budgets)) {
+    if (!matchGlob(pattern, relPath)) continue;
+    if (best === null || pattern.length > best.pattern.length) {
+      best = { pattern, limit };
+    }
+  }
+  return best;
+}
+
+function statusReply(directory, configDir) {
+  const config = loadBudgetConfig(configDir);
+  if (!config || Object.keys(config.budgets).length === 0) {
+    return 'notebook: no budgets configured; add "budgets" to notebook.json';
+  }
+  const matched = new Set();
+  for (const pattern of Object.keys(config.budgets)) {
+    for (const relPath of expandPattern(directory, pattern)) {
+      matched.add(relPath);
+    }
+  }
+  const report = [];
+  for (const relPath of Array.from(matched).sort()) {
+    const limit = findBudgetLimit(config.budgets, relPath);
+    if (!limit) continue;
+    let text;
+    try {
+      text = fs.readFileSync(join(directory, relPath), "utf8");
+    } catch {
+      continue;
+    }
+    const lines = countLines(text);
+    report.push(
+      relPath +
+        ": " +
+        lines +
+        "/" +
+        limit.limit +
+        " lines" +
+        (lines > limit.limit ? " OVER" : ""),
+    );
+  }
+  if (report.length === 0) {
+    report.push("notebook: no files matched the configured budgets");
+  }
+  report.push("run /notebook validate for structure");
+  return report.join("\n");
+}
+
+function clampValidatorOutput(text) {
+  if (text.length <= VALIDATOR_OUTPUT_MAX) return text;
+  return text.slice(0, VALIDATOR_OUTPUT_MAX - 3) + "...";
+}
+
+async function validateReply(directory, configDir) {
+  const script = join(configDir, VALIDATOR_SCRIPT);
+  if (!fs.existsSync(script)) {
+    return "notebook validate: validator script not found at " + script;
+  }
+  let code = 0;
+  let output = "";
+  try {
+    const result = await execFileAsync(
+      "python3",
+      [script, directory, "--strict"],
+      { timeout: VALIDATOR_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024 },
+    );
+    output = result.stdout + result.stderr;
+  } catch (err) {
+    if (err && err.code === "ENOENT") {
+      return "notebook validate: python3 not found; cannot run the validator";
+    }
+    if (err && err.killed) {
+      return (
+        "notebook validate: timed out after " +
+        Math.round(VALIDATOR_TIMEOUT_MS / 1000) +
+        " s"
+      );
+    }
+    code = err && typeof err.code === "number" ? err.code : "unknown";
+    output = String(err && err.stdout ? err.stdout : "") +
+      String(err && err.stderr ? err.stderr : "");
+  }
+  const combined = clampValidatorOutput(output.trim());
+  return "notebook validate: exit " + code + (combined ? "\n" + combined : "");
+}
+
+// The session's own project directory, read fresh; the same lookup the
+// context handler and the budget guard use.
+async function projectDirectory(getSession, sessionID) {
+  if (typeof getSession !== "function") return "";
+  if (typeof sessionID !== "string" || sessionID === "") return "";
+  try {
+    const info = await getSession({ sessionID });
+    const location = info && typeof info === "object" ? info.location : null;
+    if (
+      location &&
+      typeof location === "object" &&
+      typeof location.directory === "string"
+    ) {
+      return location.directory;
+    }
+  } catch {
+    // No directory: nothing to inspect.
+  }
+  return "";
+}
+
+// Decision core: returns the reply text. Never throws; any failure becomes a
+// short "notebook: ..." message.
+export async function runNotebookCommand(prompt, options = {}) {
+  try {
+    const action = parseNotebookCommand(promptText(prompt));
+    if (!action) return NOTEBOOK_COMMAND_USAGE;
+    const directory = await projectDirectory(
+      options.getSession,
+      options.sessionID,
+    );
+    if (!directory || !isDirectory(join(directory, NOTEBOOK_DIR))) {
+      return "no lab-notebook/ in this project";
+    }
+    if (action === "status") {
+      return statusReply(directory, options.configDir || CONFIG_DIR);
+    }
+    return await validateReply(directory, options.configDir || CONFIG_DIR);
+  } catch (err) {
+    return "notebook: " + errorText(err);
+  }
+}
+
+// Command handler: runs the core and posts the reply as a synthetic session
+// message (the same shape the profile-switcher command uses). A reply failure
+// is logged, never raised.
+export function createNotebookCommand(options = {}) {
+  const configDir =
+    typeof options.configDir === "string" ? options.configDir : CONFIG_DIR;
+  const getSession =
+    typeof options.getSession === "function" ? options.getSession : null;
+  const reply = typeof options.reply === "function" ? options.reply : null;
+  const log =
+    typeof options.log === "function"
+      ? options.log
+      : (message) => console.warn("[notebook] " + message);
+
+  return async function execute(input) {
+    const sessionID =
+      input && typeof input.sessionID === "string" ? input.sessionID : "";
+    let text;
+    try {
+      text = await runNotebookCommand(input ? input.prompt : "", {
+        configDir,
+        getSession,
+        sessionID,
+      });
+    } catch (err) {
+      log("command failed: " + errorText(err));
+      text = "notebook: " + errorText(err);
+    }
+    if (!reply) return;
+    try {
+      await reply({ sessionID, text });
+    } catch (err) {
+      log("command feedback failed: " + errorText(err));
+    }
+  };
+}
+
 export default Plugin.define({
   id: "notebook",
   async setup(ctx) {
@@ -339,6 +639,34 @@ export default Plugin.define({
           createChangelogHintHandler({ configDir: CONFIG_DIR, getSession }),
         ),
       );
+    }
+
+    // Server-side /notebook command: "status" reports budgeted line counts,
+    // "validate" runs the vendored structural validator. The reply goes out as
+    // a synthetic session message, so it works from any session in a project
+    // with lab-notebook/.
+    if (ctx.command && typeof ctx.command.transform === "function") {
+      registrations.push(
+        await ctx.command.transform((editor) => {
+          editor.add({
+            name: "notebook",
+            description: "Notebook status and structural validation.",
+            execute: createNotebookCommand({
+              configDir: CONFIG_DIR,
+              getSession,
+              reply: (message) =>
+                ctx.session.synthetic({
+                  sessionID: message.sessionID,
+                  text: message.text,
+                  description: "notebook command",
+                  resume: false,
+                }),
+            }),
+          });
+        }),
+      );
+    } else {
+      console.warn("[notebook] command transform unavailable; /notebook disabled");
     }
 
     return async () => {

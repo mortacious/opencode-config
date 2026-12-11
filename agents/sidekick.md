@@ -254,6 +254,54 @@ permissions:
   - action: shell
     resource: "sleep *"
     effect: deny
+  # Per-agent tool matrix: explicit wildcard rules keep unneeded tools out of
+  # the prompt. Allows first, denies after; the base-config `skill:kernel`
+  # deny still outranks the skill allow.
+  - action: execute
+    resource: "*"
+    effect: allow
+  - action: skill
+    resource: "*"
+    effect: allow
+  - action: report
+    resource: "*"
+    effect: allow
+  - action: progress
+    resource: "*"
+    effect: allow
+  - action: "codegraph_*"
+    resource: "*"
+    effect: allow
+  - action: question
+    resource: "*"
+    effect: deny
+  - action: webfetch
+    resource: "*"
+    effect: deny
+  - action: websearch
+    resource: "*"
+    effect: deny
+  - action: "ddgs_*"
+    resource: "*"
+    effect: deny
+  - action: "semantic-scholar_*"
+    resource: "*"
+    effect: deny
+  - action: "arxiv_*"
+    resource: "*"
+    effect: deny
+  - action: "dblp_*"
+    resource: "*"
+    effect: deny
+  - action: "pdf-mcp_*"
+    resource: "*"
+    effect: deny
+  - action: "github_*"
+    resource: "*"
+    effect: deny
+  - action: "todowrite"
+    resource: "*"
+    effect: deny
 ---
 You are the SIDEKICK: the executor in a Fusion pair. The main agent owns the plan, ambiguity
 calls, and final review; you own execution.

@@ -39,10 +39,10 @@ const BUILTIN_AGENTS = new Set(['title', 'general', 'compaction', 'summary']);
 
 // Canonical coarse-grained permission actions (opencode v2), plus tool-id
 // actions: MCP tool ids such as ddgs_search_text and built-in/plugin tool ids
-// that are bare lowercase words (grep, glob, prune from opencode-dcp). The
-// kernel plugin's tool ids are listed explicitly: kernel is a bare word and
-// kernel_export would otherwise look for an mcp server named "kernel".
-// "*" is the blanket wildcard.
+// that are bare lowercase words (grep, glob, question, todowrite, prune from
+// opencode-dcp). The kernel plugin's tool ids are listed explicitly: kernel is
+// a bare word and kernel_export would otherwise look for an mcp server named
+// "kernel". "*" is the blanket wildcard.
 const CANONICAL_ACTIONS = new Set([
   'read',
   'edit',
@@ -60,14 +60,20 @@ const CANONICAL_ACTIONS = new Set([
   'kernel_export',
   'report',
   'progress',
+  'question',
+  'todowrite',
   '*',
 ]);
 
 // V1 names that are silent no-ops inside a V2 permissions array.
 const LEGACY_ACTIONS = new Set(['bash', 'task', 'write', 'apply_patch', 'patch']);
 
-// MCP/plugin tool ids: lowercase words joined by underscores, at least one.
-const TOOL_ACTION_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
+// MCP/plugin tool ids: a lowercase prefix joined to one or more tool segments
+// by underscores. Prefixes may carry hyphens (semantic-scholar_*, pdf-mcp_*)
+// and a rule may end in a family wildcard segment (debugger_*, ddgs_*). A bare
+// word with no underscore stays non-canonical unless listed above.
+const TOOL_ACTION_RE =
+  /^(?:[a-z][a-z0-9-]*(?:_[a-z0-9-]+)+|[a-z][a-z0-9-]*_\*)$/;
 
 const PLAN_LOG_LIMIT = 10240;
 const SKILL_DESCRIPTION_LIMIT = 1024;

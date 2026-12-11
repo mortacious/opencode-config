@@ -23,12 +23,6 @@ permissions:
   - action: websearch
     resource: "*"
     effect: allow
-  - action: "ddgs_search_text"
-    resource: "*"
-    effect: allow
-  - action: "ddgs_extract_content"
-    resource: "*"
-    effect: allow
   # Shell: deny by default, then allow by family. Permissions evaluate
   # findLast (last matching rule wins), so this block reads top to bottom as
   # general allow -> specific deny -> specific re-allow.
@@ -306,99 +300,55 @@ permissions:
   - action: shell
     resource: "*>*"
     effect: deny
-  # Kernel and debugger tools: exact tool ids only (no wildcard), appended
-  # last so findLast denies them after every rule above.
+  # Per-agent tool matrix: explicit wildcard rules keep unneeded tools out of
+  # the prompt. Allows first, denies after; the base-config `skill:kernel`
+  # deny still outranks the skill allow.
+  - action: execute
+    resource: "*"
+    effect: allow
+  - action: skill
+    resource: "*"
+    effect: allow
+  - action: report
+    resource: "*"
+    effect: allow
+  - action: "codegraph_*"
+    resource: "*"
+    effect: allow
+  - action: "ddgs_*"
+    resource: "*"
+    effect: allow
+  - action: "semantic-scholar_*"
+    resource: "*"
+    effect: allow
+  - action: "arxiv_*"
+    resource: "*"
+    effect: allow
+  - action: "dblp_*"
+    resource: "*"
+    effect: allow
+  - action: "pdf-mcp_*"
+    resource: "*"
+    effect: allow
+  - action: "github_*"
+    resource: "*"
+    effect: allow
+  - action: question
+    resource: "*"
+    effect: deny
+  - action: progress
+    resource: "*"
+    effect: deny
+  - action: "todowrite"
+    resource: "*"
+    effect: deny
+  - action: "debugger_*"
+    resource: "*"
+    effect: deny
   - action: "kernel"
     resource: "*"
     effect: deny
   - action: "kernel_export"
-    resource: "*"
-    effect: deny
-  - action: "debugger_create_debug_session"
-    resource: "*"
-    effect: deny
-  - action: "debugger_list_debug_sessions"
-    resource: "*"
-    effect: deny
-  - action: "debugger_list_supported_languages"
-    resource: "*"
-    effect: deny
-  - action: "debugger_set_breakpoint"
-    resource: "*"
-    effect: deny
-  - action: "debugger_list_breakpoints"
-    resource: "*"
-    effect: deny
-  - action: "debugger_remove_breakpoint"
-    resource: "*"
-    effect: deny
-  - action: "debugger_clear_breakpoints"
-    resource: "*"
-    effect: deny
-  - action: "debugger_start_debugging"
-    resource: "*"
-    effect: deny
-  - action: "debugger_restart_debugging"
-    resource: "*"
-    effect: deny
-  - action: "debugger_attach_to_process"
-    resource: "*"
-    effect: deny
-  - action: "debugger_detach_from_process"
-    resource: "*"
-    effect: deny
-  - action: "debugger_expose_session"
-    resource: "*"
-    effect: deny
-  - action: "debugger_unexpose_session"
-    resource: "*"
-    effect: deny
-  - action: "debugger_get_stack_trace"
-    resource: "*"
-    effect: deny
-  - action: "debugger_list_threads"
-    resource: "*"
-    effect: deny
-  - action: "debugger_get_scopes"
-    resource: "*"
-    effect: deny
-  - action: "debugger_get_variables"
-    resource: "*"
-    effect: deny
-  - action: "debugger_get_local_variables"
-    resource: "*"
-    effect: deny
-  - action: "debugger_step_over"
-    resource: "*"
-    effect: deny
-  - action: "debugger_step_into"
-    resource: "*"
-    effect: deny
-  - action: "debugger_step_out"
-    resource: "*"
-    effect: deny
-  - action: "debugger_continue_execution"
-    resource: "*"
-    effect: deny
-  - action: "debugger_wait_for_stop"
-    resource: "*"
-    effect: deny
-  - action: "debugger_pause_execution"
-    resource: "*"
-    effect: deny
-  - action: "debugger_evaluate_expression"
-    resource: "*"
-    effect: deny
-  - action: "debugger_get_source_context"
-    resource: "*"
-    effect: deny
-  - action: "debugger_get_output"
-    resource: "*"
-    effect: deny
-  - action: "debugger_close_debug_session"
-    resource: "*"
-    effect: deny
-  - action: "debugger_hot_reload"
     resource: "*"
     effect: deny
 ---

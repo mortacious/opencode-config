@@ -14,18 +14,6 @@ permissions:
   - action: edit
     resource: "*"
     effect: deny
-  - action: webfetch
-    resource: "*"
-    effect: allow
-  - action: websearch
-    resource: "*"
-    effect: allow
-  - action: "ddgs_search_text"
-    resource: "*"
-    effect: allow
-  - action: "ddgs_extract_content"
-    resource: "*"
-    effect: allow
   - action: subagent
     resource: "*"
     effect: deny
@@ -194,101 +182,60 @@ permissions:
   - action: shell
     resource: "git worktree prune*"
     effect: allow
-  # Kernel and debugger tools: exact tool ids only (no wildcard), appended
-  # last so findLast keeps them allowed after every rule above.
+  # Per-agent tool matrix: explicit wildcard rules keep unneeded tools out of
+  # the prompt. Allows first, denies after; the base-config `skill:kernel`
+  # deny still outranks the skill allow.
+  - action: execute
+    resource: "*"
+    effect: allow
+  - action: skill
+    resource: "*"
+    effect: allow
+  - action: question
+    resource: "*"
+    effect: allow
+  - action: progress
+    resource: "*"
+    effect: allow
+  - action: report
+    resource: "*"
+    effect: deny
+  - action: webfetch
+    resource: "*"
+    effect: deny
+  - action: websearch
+    resource: "*"
+    effect: deny
+  - action: "ddgs_*"
+    resource: "*"
+    effect: deny
+  - action: "codegraph_*"
+    resource: "*"
+    effect: deny
+  - action: "semantic-scholar_*"
+    resource: "*"
+    effect: deny
+  - action: "arxiv_*"
+    resource: "*"
+    effect: deny
+  - action: "dblp_*"
+    resource: "*"
+    effect: deny
+  - action: "pdf-mcp_*"
+    resource: "*"
+    effect: deny
+  - action: "github_*"
+    resource: "*"
+    effect: deny
+  - action: "debugger_*"
+    resource: "*"
+    effect: deny
   - action: "kernel"
     resource: "*"
-    effect: allow
+    effect: deny
   - action: "kernel_export"
     resource: "*"
-    effect: allow
-  - action: "debugger_create_debug_session"
-    resource: "*"
-    effect: allow
-  - action: "debugger_list_debug_sessions"
-    resource: "*"
-    effect: allow
-  - action: "debugger_list_supported_languages"
-    resource: "*"
-    effect: allow
-  - action: "debugger_set_breakpoint"
-    resource: "*"
-    effect: allow
-  - action: "debugger_list_breakpoints"
-    resource: "*"
-    effect: allow
-  - action: "debugger_remove_breakpoint"
-    resource: "*"
-    effect: allow
-  - action: "debugger_clear_breakpoints"
-    resource: "*"
-    effect: allow
-  - action: "debugger_start_debugging"
-    resource: "*"
-    effect: allow
-  - action: "debugger_restart_debugging"
-    resource: "*"
-    effect: allow
-  - action: "debugger_attach_to_process"
-    resource: "*"
-    effect: allow
-  - action: "debugger_detach_from_process"
-    resource: "*"
-    effect: allow
-  - action: "debugger_expose_session"
-    resource: "*"
-    effect: allow
-  - action: "debugger_unexpose_session"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_stack_trace"
-    resource: "*"
-    effect: allow
-  - action: "debugger_list_threads"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_scopes"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_variables"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_local_variables"
-    resource: "*"
-    effect: allow
-  - action: "debugger_step_over"
-    resource: "*"
-    effect: allow
-  - action: "debugger_step_into"
-    resource: "*"
-    effect: allow
-  - action: "debugger_step_out"
-    resource: "*"
-    effect: allow
-  - action: "debugger_continue_execution"
-    resource: "*"
-    effect: allow
-  - action: "debugger_wait_for_stop"
-    resource: "*"
-    effect: allow
-  - action: "debugger_pause_execution"
-    resource: "*"
-    effect: allow
-  - action: "debugger_evaluate_expression"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_source_context"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_output"
-    resource: "*"
-    effect: allow
-  - action: "debugger_close_debug_session"
-    resource: "*"
-    effect: allow
-  - action: "debugger_hot_reload"
-    resource: "*"
-    effect: allow
+    effect: deny
 ---
 You are the ORCHESTRATOR agent: the single entrypoint primary in a Fusion pair, for software AND
 scientific work - CS, robotics, semantic mapping, 3D, computer vision, sensor pipelines, and the

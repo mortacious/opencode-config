@@ -191,6 +191,9 @@ permissions:
   - action: skill
     resource: "*"
     effect: allow
+  - action: todowrite
+    resource: "*"
+    effect: allow
   - action: skill
     resource: "fusion-commit"
     effect: deny

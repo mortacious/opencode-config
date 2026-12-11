@@ -5,7 +5,7 @@
   // Single entrypoint: the built-in build/plan primaries are disabled below.
   "default_agent": "orchestrator",
   "websearch": { "provider": "exa" },
-  "experimental": { "subagent_depth": 2 },
+  "experimental": { "subagent_depth": 2, "todo": true },
   "plugins": [
     {
       "package": "opencode-dcp@2.0.5",

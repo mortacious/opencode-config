@@ -17,6 +17,6 @@ Global rules that apply to every project.
 - Every claim rests on evidence: real command output or a resolved reference. Never report a pass you did not observe.
 - Python environments are managed with pixi only: run project commands with `pixi run <task>`; never install with pip, conda, venv, or uv.
 - If `lab-notebook/` exists, the notebook is the durable research record; follow the `notebook-rules` skill.
-- Branch plan logs live in `.plans/<branch>.md` per the `fusion-plan-log` skill and are never tracked.
+- Branch plan logs follow the `fusion-plan-log` skill: `.plans/<branch>.md`, live sections (`Plan`, `Open issues`, `Next step`) rewritten by the primary, `Decisions` append-only, at most 80 lines and 6 KB, `.plans/` never tracked.
 - The `prune` tool's argument format is documented in `REPO.md` (`~/.config/opencode/REPO.md`).
 - Working in `~/.config/opencode` itself also means reading `REPO.md`.

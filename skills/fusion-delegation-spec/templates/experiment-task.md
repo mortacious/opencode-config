@@ -63,6 +63,11 @@ Evidence: each reported number traces to this run's output file or a stated sour
 - Model: <literal model id of that role from the table>
 - Attempt: <1 | escalated from <role> because <one-line gap>>
 
+## Plan-log update
+
+<!-- Optional: the executor of the NEXT step ticks the previous box. -->
+- Tick step NN in `.plans/<branch>.md`; add a decision line: <text or none>.
+
 ## Report contract
 
 <!-- Numbers first, with the command that produced them. A run summary without the metrics line does not count. -->

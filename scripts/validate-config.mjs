@@ -75,7 +75,8 @@ const LEGACY_ACTIONS = new Set(['bash', 'task', 'write', 'apply_patch', 'patch']
 const TOOL_ACTION_RE =
   /^(?:[a-z][a-z0-9-]*(?:_[a-z0-9-]+)+|[a-z][a-z0-9-]*_\*)$/;
 
-const PLAN_LOG_LIMIT = 10240;
+const PLAN_LOG_LIMIT = 6144;
+const PLAN_LOG_MAX_LINES = 80;
 const SKILL_DESCRIPTION_LIMIT = 1024;
 const VISIBLE_SKILL_DESCRIPTION_LIMIT = 200;
 const AGENT_FRONTMATTER_KEYS = new Set(['description', 'mode', 'permissions']);
@@ -817,22 +818,35 @@ check('ASCII-only across agents/, skills/, AGENTS.md, opencode.jsonc, scripts/*.
   return summarize(bad, `${checked} files ASCII-only`);
 });
 
-check(`every .plans/*.md is <= ${PLAN_LOG_LIMIT} bytes`, () => {
-  const dir = path.join(ROOT, '.plans');
-  if (!isDir(dir)) return { ok: true, reason: 'no .plans/ directory' };
-  const files = listFiles(dir, false).filter((f) => f.endsWith('.md'));
-  if (files.length === 0) return { ok: true, reason: 'no .plans/*.md files' };
-  const bad = [];
-  let largest = 0;
-  for (const file of files) {
-    const size = fs.statSync(file).size;
-    largest = Math.max(largest, size);
-    if (size > PLAN_LOG_LIMIT) {
-      bad.push(`${rel(file)} is ${size} bytes (limit ${PLAN_LOG_LIMIT})`);
+check(
+  `every .plans/*.md is <= ${PLAN_LOG_LIMIT} bytes and ${PLAN_LOG_MAX_LINES} lines`,
+  () => {
+    const dir = path.join(ROOT, '.plans');
+    if (!isDir(dir)) return { ok: true, reason: 'no .plans/ directory' };
+    const files = listFiles(dir, false).filter((f) => f.endsWith('.md'));
+    if (files.length === 0) return { ok: true, reason: 'no .plans/*.md files' };
+    const bad = [];
+    let largestBytes = 0;
+    let largestLines = 0;
+    for (const file of files) {
+      const size = fs.statSync(file).size;
+      const content = fs.readFileSync(file, 'utf8');
+      const lines =
+        content.length === 0 ? 0 : content.replace(/\n$/, '').split('\n').length;
+      largestBytes = Math.max(largestBytes, size);
+      largestLines = Math.max(largestLines, lines);
+      if (size > PLAN_LOG_LIMIT || lines > PLAN_LOG_MAX_LINES) {
+        bad.push(
+          `${rel(file)} is ${size} bytes and ${lines} lines (limit ${PLAN_LOG_LIMIT} bytes, ${PLAN_LOG_MAX_LINES} lines)`,
+        );
+      }
     }
-  }
-  return summarize(bad, `${files.length} plan logs, largest ${largest} bytes`);
-});
+    return summarize(
+      bad,
+      `${files.length} plan logs, largest ${largestBytes} bytes / ${largestLines} lines`,
+    );
+  },
+);
 
 check('profile overlays parse and their agents.* pins resolve', () => {
   const overlays = loadOverlays();

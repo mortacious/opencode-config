@@ -58,6 +58,11 @@ _Expected: <test count / exit code / output>._
 - Model: <literal model id of that role from the table>
 - Attempt: <1 | escalated from <role> because <one-line gap>>
 
+## Plan-log update
+
+<!-- Optional: the executor of the NEXT step ticks the previous box. -->
+- Tick step NN in `.plans/<branch>.md`; add a decision line: <text or none>.
+
 ## Report contract
 
 <!-- What the executor must return. Summaries without real command output do not count. -->

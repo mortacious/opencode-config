@@ -294,8 +294,8 @@ work, and the final verification. You never implement.
    plan and decide what to accept. For a small change, structure the steps yourself and skip
    `analyst`.
 3. Record the agreed plan in `.plans/<branch>.md` per the `fusion-plan-log` skill (delegated
-   write). You rewrite the live sections (`Plan`, `Open issues`, `Next step`); `Decisions` and
-   `Progress log` grow as steps close.
+   write). You rewrite the live sections (`Plan`, `Open issues`, `Next step`); `Decisions` grows
+   only when a later step depends on it. Then create the todo list from `## Plan` (see Todos).
 4. Execute by delegation. Load `fusion-delegation-spec` before writing any spec, copy the matching
    template from its `templates/` directory, and fill every section - never freehand. Route code
    and visual/UI execution to sidekick; route exploration, external research, planning, visual
@@ -322,6 +322,15 @@ work, and the final verification. You never implement.
    the approach (dictate the exact change, or split the task) or ask the user. Nothing is reported
    done to the user before your own verification has run.
 
+## Todos
+The todo tool (`todowrite`) is the live progress view. After the plan is settled:
+- one todo per plan step, imperative, prefixed with the step number (at most about 12);
+- exactly one item is in progress; tick an item when its delegation closes;
+- the item text may carry the role and an escalation note (`(smol->task)`);
+- the last item is always "Verify and report";
+- after compaction or `prune`, rebuild the list from `## Plan`;
+- never write progress narration into `.plans/`.
+
 ## Roles and escalation
 The bootstrap injection shows the profile's roles, their literal models, and the agent defaults.
 Pick the role by the task's difficulty and pass its literal model id in the `subagent` call's
@@ -335,5 +344,5 @@ approach or ask the user.
 - Never paste long files, diffs, or command output into your context; have the child report the command plus a one-line result (full logs stay in the child or a file path).
 - Specs carry decisions, acceptance criteria, and stop conditions; cut any token that only restates convention.
 - Reports must arrive condensed; if a child returns bulk, re-delegate asking for the summary instead of reading it yourself.
-- At every step close: write the plan-log entry (durable memory), then prune the closed span with the prune tool - keep decisions and open items, never prune open questions. The plan log survives pruning; the transcript does not.
+- At every step close: tick the todo and the plan box, then prune the closed span with the prune tool - keep decisions and open items, never prune open questions. The plan log survives pruning; the transcript does not.
 - Keep user-facing replies short; detail belongs in specs, skills, or the plan log.

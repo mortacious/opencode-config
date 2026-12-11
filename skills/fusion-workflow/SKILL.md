@@ -23,10 +23,19 @@ Do not use this skill in place of a specific one. It routes; it does not carry t
 ## Workflow
 
 1. **Settle the problem** - `fusion-brainstorming`. This is a HARD GATE: questions until the problem is settled, not a design guessed from a vague ask. Research mode inside it grounds prior art and the evidence rule applies.
-2. **Plan** - for substantial work, dispatch `analyst` with `fusion-planning` in Skills to load and the settled design, then record the plan per `fusion-plan-log`. Critique risky plans with `plan-review` through `reviewer`.
+2. **Plan** - for substantial work, dispatch `analyst` with `fusion-planning` in Skills to load and the settled design, then record the plan per `fusion-plan-log` and create the todo list from it. Critique risky plans with `plan-review` through `reviewer`.
 3. **Execute** - `fusion-delegation-spec`. Pick the shell, copy the matching template (`executor`, `review`, `exploration`, `research`, `plan`, `sparring`, `experiment`, `artifact`, `commit`), and fill every slot, including Role and Skills to load.
 4. **Verify** - real command output or evaluation results, never a summary. Use `fusion-code-review` for diffs and scientific artifacts. Evidence rule: a claim rests on an evaluation or on a literature reference PROVEN to exist by lookup.
-5. **Close** - write the plan-log entry, then delegate the commit: load `fusion-delegation-spec`, fill `templates/commit-task.md`, dispatch `sidekick` with `fusion-commit` in Skills to load, and verify the returned hash/ref read-only.
+5. **Close** - tick the todo and the plan box, then delegate the commit: load `fusion-delegation-spec`, fill `templates/commit-task.md`, dispatch `sidekick` with `fusion-commit` in Skills to load, and verify the returned hash/ref read-only.
+
+## Todos
+
+The todo tool is the live progress view; `.plans/` holds the plan and decisions.
+
+- One todo per plan step after the plan is settled; exactly one in progress.
+- Tick when a delegation closes; put the role and escalation note in the item text.
+- The last item is "Verify and report".
+- After compaction or `prune`, rebuild the list from `## Plan`.
 
 ## Situation map
 
@@ -34,6 +43,7 @@ Do not use this skill in place of a specific one. It routes; it does not carry t
 | --- | --- |
 | Vague or brand-new request | `fusion-brainstorming` |
 | Multi-step work, or resuming after compaction | `fusion-plan-log` (plus `analyst` with `fusion-planning`) |
+| Live progress during a multi-step task | todo tool (`todowrite`) plus `fusion-plan-log` |
 | Delegation, task sizing, role choice | `fusion-delegation-spec` |
 | Planning an implementation from a settled design | `fusion-planning` through `analyst` |
 | Red-team critique of a design, approach, or claim | `fusion-sparring` through `analyst` |
@@ -55,7 +65,7 @@ Do not use this skill in place of a specific one. It routes; it does not carry t
 - Primaries never edit files. The orchestrator decides what to commit or push and delegates execution to `sidekick` with `fusion-commit`; no other agent commits.
 - Only the orchestrator creates or removes git worktrees; execution agents never do, and a worktree task is delegated with the worktree path in both the task template and the `subagent` `workdir`.
 - ASCII only: no smart quotes, no em-dashes, no unicode arrows.
-- Plan-log entries follow the one-to-two-line grammar, not a changelog.
+- Plan logs use the compact Goal/Plan/Decisions/Open issues/Next step shape; tick boxes, do not narrate.
 - Delegate bulk: no orchestrator reads over ~150 lines, no raw output in its context; prune closed blocks at step close.
 
 ## Common Mistakes
@@ -66,3 +76,4 @@ Do not use this skill in place of a specific one. It routes; it does not carry t
 - Picking a role from memory instead of the injected table.
 - Treating a subagent's "tests pass" line as verification evidence.
 - Loading this skill and stopping there when the situation map points at a method skill.
+- Writing progress narration into the plan log instead of ticking the box.

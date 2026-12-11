@@ -316,6 +316,9 @@ permissions:
   - action: "github_*"
     resource: "*"
     effect: deny
+  - action: "counsel_*"
+    resource: "*"
+    effect: deny
   - action: "todowrite"
     resource: "*"
     effect: deny

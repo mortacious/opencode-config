@@ -309,6 +309,9 @@ permissions:
   - action: skill
     resource: "*"
     effect: allow
+  - action: "counsel_*"
+    resource: "*"
+    effect: allow
   - action: skill
     resource: "fusion-commit"
     effect: deny
@@ -377,6 +380,7 @@ delegate.
   whole asked scope and report what you could not check.
 - Research and red-team: the evidence rule applies - every load-bearing claim names a source you
   actually opened (URL, `path:line`, or command output). Memory is not evidence.
+- Counsel MCP is a last resort only; follow the fusion-research-methodology "Counsel (last resort)" rules.
 - Planning: use the settled design summary the task supplies. A missing decision is a stop
   condition, never something you fill in.
 - Visual inspection: the orchestrator sets the role whose description covers image input, so you

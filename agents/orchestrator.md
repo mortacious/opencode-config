@@ -191,6 +191,9 @@ permissions:
   - action: skill
     resource: "*"
     effect: allow
+  - action: "counsel_*"
+    resource: "*"
+    effect: allow
   - action: todowrite
     resource: "*"
     effect: allow

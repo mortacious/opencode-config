@@ -4,6 +4,7 @@ bun.lock
 bin/*
 !bin/opencode-profile
 !bin/mcp-counsel
+!bin/mcp-web
 .venv/
 .venv-ddgs/
 

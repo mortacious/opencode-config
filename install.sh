@@ -20,6 +20,7 @@ CONFIG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$CONFIG_DIR/bin"
 VENV_DIR="$CONFIG_DIR/.venv"
 VENV_DDGS="$CONFIG_DIR/.venv-ddgs"
+VENV_WEB="$CONFIG_DIR/.venv-web"
 SECRETS_DIR="$CONFIG_DIR/secrets"
 
 echo "=== opencode config bootstrap ==="
@@ -189,6 +190,27 @@ else
       echo "WARNING: failed to install ddgs[mcp]. The ddgs MCP server will not start." >&2
     else
       echo "OK: ddgs[mcp] installed in $VENV_DDGS."
+    fi
+  fi
+  # web pool MCP: the shared front door for ddgs, Parallel and Exa. It gets its
+  # own venv (.venv-web) because ddgs and this server target the mcp 2.x line,
+  # unlike counsel/dblp which stay on mcp 1.x. No login or API key is needed.
+  # opencode.jsonc references it via {env:HOME}/.config/opencode/bin/mcp-web,
+  # which execs .venv-web/bin/python on mcp-servers/web/server.py.
+  if [ -d "$CONFIG_DIR/mcp-servers/web" ]; then
+    if [ ! -d "$VENV_WEB" ]; then
+      echo "Creating Python venv at $VENV_WEB ..."
+      if ! uv venv "$VENV_WEB" >/dev/null 2>&1; then
+        echo "WARNING: failed to create venv at $VENV_WEB. The web MCP server will not start." >&2
+      fi
+    fi
+    if [ -d "$VENV_WEB" ]; then
+      echo "Installing web MCP deps into $VENV_WEB ..."
+      if ! uv pip install --python "$VENV_WEB/bin/python" -r "$CONFIG_DIR/mcp-servers/web/requirements.txt" >/dev/null 2>&1; then
+        echo "WARNING: failed to install web MCP deps. The web MCP server will not start." >&2
+      else
+        echo "OK: web MCP deps installed in $VENV_WEB."
+      fi
     fi
   fi
   # NOTE: sourcegraph-mcp is NOT auto-installed. It is disabled in opencode.jsonc

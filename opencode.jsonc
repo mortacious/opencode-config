@@ -109,6 +109,11 @@
         "command": ["{env:HOME}/.config/opencode/.venv-ddgs/bin/ddgs", "mcp"],
         "disabled": false
       },
+      "web": {
+        "type": "local",
+        "command": ["{env:HOME}/.config/opencode/bin/mcp-web"],
+        "disabled": false
+      },
       "pdf-mcp": {
         "type": "local",
         "command": ["uvx", "pdf-mcp[semantic]"],
@@ -131,6 +136,11 @@
       "counsel": {
         "type": "local",
         "command": ["{env:HOME}/.config/opencode/bin/mcp-counsel"],
+        "disabled": false
+      },
+      "web": {
+        "type": "local",
+        "command": ["{env:HOME}/.config/opencode/bin/mcp-web"],
         "disabled": false
       }
     }

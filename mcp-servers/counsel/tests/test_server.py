@@ -1,6 +1,7 @@
 import json
 import unittest
 from pathlib import Path
+from unittest import mock
 
 import support
 from support import ResearchError, StubClaude, StubLumo, TempAgent, config_copy, image_bytes
@@ -108,40 +109,37 @@ class ServerTests(unittest.TestCase):
     # -- profile ---------------------------------------------------------
 
     def write_profile(self, name: str, deny: list[str]):
-        (self.agent.path / "profiles" / f"{name}.yml").write_text(
-            "profileMeta:\n  tools:\n    allow: ['*']\n    deny: " + json.dumps(deny) + "\n",
-            encoding="utf-8",
+        profile_dir = self.agent.path / "profiles" / name
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        (profile_dir / "roles.json").write_text(
+            json.dumps({"tools": {"deny": deny}}), encoding="utf-8"
         )
-        (self.agent.path / "state" / "profiles.json").write_text(
-            json.dumps({str(self.workspace.resolve()): {"profile": name, "origin": None}}),
-            encoding="utf-8",
-        )
+
+    def test_profile_denies_matching_tool(self):
+        self.write_profile("blocked-profile", ["counsel_*"])
+        with mock.patch.object(server, "_profile_name", return_value="blocked-profile"):
+            self.assertTrue(server.profile_denies(self.agent.path, self.workspace, "counsel_ask"))
+            self.assertFalse(server.profile_denies(self.agent.path, self.workspace, "other_tool"))
+            self.assertFalse(server.profile_denies(self.agent.path, None, "counsel_ask"))
+
+    def test_profile_without_deny_allows_tool(self):
+        self.write_profile("open-profile", [])
+        with mock.patch.object(server, "_profile_name", return_value="open-profile"):
+            self.assertFalse(server.profile_denies(self.agent.path, self.workspace, "counsel_ask"))
+
+    def test_profile_lookup_failure_allows_tool(self):
+        with mock.patch.object(server, "_profile_name", return_value="missing-profile"):
+            self.assertFalse(server.profile_denies(self.agent.path, self.workspace, "counsel_ask"))
 
     def test_profile_denial_returns_disabled_by_profile(self):
-        self.write_profile("blocked-profile", ["mcp__counsel_*"])
-        text = self.service.research("q", backend="lumo", paths=[])
-        self.assertIn("error: disabled_by_profile", text)
+        self.write_profile("blocked-profile", ["counsel_*"])
+        with mock.patch.object(server, "_profile_name", return_value="blocked-profile"):
+            text = self.service.research("q", backend="lumo", paths=[])
+            self.assertIn("error: disabled_by_profile", text)
+            self.assertIn("error: disabled_by_profile", self.service.research_compare("q", paths=[]))
+            self.assertIn("error: disabled_by_profile", self.service.research_status(refresh=False))
         self.assertEqual(self.lumo.calls, [])
-        self.assertIn("error: disabled_by_profile", self.service.research_status(refresh=False))
-
-    def test_profile_origin_matches_fresh_clone(self):
-        import subprocess
-        first = self.agent.path / "repo-one"
-        second = self.agent.path / "repo-two"
-        for repo in (first, second):
-            repo.mkdir()
-            subprocess.run(["git", "init", "-q", str(repo)], check=True)
-            subprocess.run(
-                ["git", "-C", str(repo), "remote", "add", "origin", "git@example.org:lab/repo.git"],
-                check=True,
-            )
-        self.write_profile("blocked-profile", ["mcp__counsel_*"])
-        state_path = self.agent.path / "state" / "profiles.json"
-        state_path.write_text(
-            json.dumps({str(first.resolve()): {"profile": "blocked-profile", "origin": "git@example.org:lab/repo.git"}}),
-            encoding="utf-8",
-        )
-        self.assertFalse(server.profile_tool_allowed(self.agent.path, second, "ask"))
+        self.assertEqual(self.claude.calls, [])
 
     # -- quota -----------------------------------------------------------
 

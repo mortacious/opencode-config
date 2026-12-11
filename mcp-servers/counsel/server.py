@@ -33,7 +33,6 @@ HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 
-import yaml
 from mcp.server.fastmcp import Context, FastMCP
 
 from backends.claude import ClaudeClient
@@ -325,87 +324,28 @@ def build_user_text(question: str, attachments: Attachments, access: Access) -> 
 # ---------------------------------------------------------------------------
 # profile check (defense in depth; no profile names in code)
 
-_DEFAULT_PROFILE = "default"
 
-
-def _git_output(workspace: Path, args: list[str]) -> str:
+def _profile_name(config_dir: Path, workspace: Path | None) -> str | None:
+    if workspace is None:
+        return None
+    script = Path(config_dir) / "scripts" / "active-profile.mjs"
     try:
         result = subprocess.run(
-            ["git", "-C", str(workspace), *args],
+            ["node", str(script), str(workspace)],
             stdin=subprocess.DEVNULL,
             stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL,
             text=True,
-            timeout=5,
+            timeout=10,
         )
-        if result.returncode == 0:
-            return result.stdout.strip()
     except (OSError, subprocess.SubprocessError):
-        pass
-    return ""
-
-
-def _git_root(workspace: Path) -> Path:
-    # Match the profiles extension: use the main repository root, not a
-    # worktree-local top level, so worktrees and subdirectories inherit the
-    # same workspace profile.
-    common = _git_output(workspace, ["rev-parse", "--path-format=absolute", "--git-common-dir"])
-    if common:
-        return Path(common).resolve().parent
-    root = _git_output(workspace, ["rev-parse", "--show-toplevel"])
-    if root:
-        return Path(root).resolve()
-    return workspace
-
-
-def workspace_key(workspace: Path) -> Path:
-    return _git_root(Path(workspace).resolve())
-
-
-def _origin(workspace: Path) -> str | None:
-    origin = _git_output(workspace_key(workspace), ["remote", "get-url", "origin"])
-    return origin or None
-
-
-def _profile_entry(value) -> tuple[str, str | None] | None:
-    if isinstance(value, str) and value:
-        return value, None
-    if isinstance(value, dict):
-        name = value.get("profile")
-        origin = value.get("origin")
-        if isinstance(name, str) and name:
-            return name, origin if isinstance(origin, str) and origin else None
-    return None
-
-
-def _profile_path(agent_dir: Path, name: str) -> Path | None:
-    if name == _DEFAULT_PROFILE:
-        return agent_dir / "config.yml"
-    if re.fullmatch(r"[A-Za-z0-9._-]+", name):
-        path = agent_dir / "profiles" / f"{name}.yml"
-        if path.is_file():
-            return path
-    return None
-
-
-def _resolve_profile(agent_dir: Path, state: dict, workspace: Path) -> tuple[str, Path | None]:
-    key = str(workspace_key(workspace))
-    direct = _profile_entry(state.get(key))
-    origin = _origin(workspace)
-    if direct:
-        name, _ = direct
-        path = _profile_path(agent_dir, name)
-        if path is not None:
-            return name, path
-        return _DEFAULT_PROFILE, _profile_path(agent_dir, _DEFAULT_PROFILE)
-    if origin:
-        for value in state.values():
-            entry = _profile_entry(value)
-            if entry and entry[1] == origin:
-                path = _profile_path(agent_dir, entry[0])
-                if path is not None:
-                    return entry[0], path
-    return _DEFAULT_PROFILE, _profile_path(agent_dir, _DEFAULT_PROFILE)
+        return None
+    if result.returncode != 0:
+        return None
+    name = (result.stdout or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", name) or name in (".", ".."):
+        return None
+    return name
 
 
 def _glob_to_regex(pattern: str):
@@ -414,54 +354,22 @@ def _glob_to_regex(pattern: str):
     return re.compile("^" + escaped.replace("\x00", ".*") + "$")
 
 
-def _tool_allowed(rules: dict, name: str) -> bool:
-    allow = rules.get("allow") if isinstance(rules.get("allow"), list) else ["*"]
-    deny = rules.get("deny") if isinstance(rules.get("deny"), list) else []
-    if any(_glob_to_regex(pattern).match(name) for pattern in deny):
-        return False
-    return any(_glob_to_regex(pattern).match(name) for pattern in allow)
-
-
-def canonical_tool_name(tool: str) -> str:
-    return f"mcp__{MCP_SERVER_NAME}_{tool}"
-
-
-def profile_tool_allowed(agent_dir: Path, workspace: Path | None, tool: str) -> bool:
+def profile_denies(config_dir: Path, workspace: Path | None, tool_id: str) -> bool:
     if workspace is None:
-        return True
-    state_path = agent_dir / "state" / "profiles.json"
-    try:
-        state = json.loads(state_path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        state = {}
-    if not isinstance(state, dict):
-        state = {}
-    _name, profile_path = _resolve_profile(agent_dir, state, workspace)
-    rules: dict = {}
-    if profile_path is not None:
-        try:
-            data = yaml.safe_load(profile_path.read_text(encoding="utf-8")) or {}
-            if isinstance(data, dict):
-                meta = data.get("profileMeta") or {}
-                if isinstance(meta, dict) and isinstance(meta.get("tools"), dict):
-                    rules = meta["tools"]
-        except (OSError, ValueError):
-            rules = {}
-    identities = (tool, canonical_tool_name(tool))
-    if any(
-        _glob_to_regex(pattern).match(identity)
-        for identity in identities
-        for pattern in (rules.get("deny") if isinstance(rules.get("deny"), list) else [])
-    ):
         return False
-    if "allow" not in rules and "deny" not in rules:
-        return True
-    allow = rules.get("allow") if isinstance(rules.get("allow"), list) else ["*"]
-    return any(
-        _glob_to_regex(pattern).match(identity)
-        for identity in identities
-        for pattern in allow
-    )
+    name = _profile_name(Path(config_dir), Path(workspace))
+    if name is None:
+        return False
+    path = Path(config_dir) / "profiles" / name / "roles.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False
+    tools = data.get("tools") if isinstance(data, dict) else None
+    deny = tools.get("deny") if isinstance(tools, dict) else None
+    if not isinstance(deny, list):
+        return False
+    return any(_glob_to_regex(pattern).match(tool_id) for pattern in deny)
 
 
 # ---------------------------------------------------------------------------
@@ -714,7 +622,7 @@ class ResearchService:
         self.workspace = Path(workspace).resolve() if workspace else None
 
     def _profile_denied(self, tool: str) -> bool:
-        return not profile_tool_allowed(self.agent_dir, self.workspace, tool)
+        return profile_denies(self.agent_dir, self.workspace, f"{MCP_SERVER_NAME}_{tool}")
 
     def _run_claude_usage(self) -> str | None:
         cfg = (self.config.get("backends") or {}).get("claude") or {}

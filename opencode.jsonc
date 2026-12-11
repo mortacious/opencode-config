@@ -24,6 +24,14 @@
     "./plugin-src/profile-switcher",
     "./plugin-src/subagent-view",
     {
+      "package": "./plugin-src/handoff-bridge",
+      "options": {
+        "agent": "handoff",
+        "successorAgent": "orchestrator",
+        "titlePrefix": "Handoff: "
+      }
+    },
+    {
       "package": "./plugin-src/subagent-cap",
       "options": {
         "max": 0,
@@ -141,6 +149,9 @@
       "model": "opencode-go/deepseek-v4.1-flash#max"
     },
     "analyst": {
+      "model": "opencode-go/deepseek-v4.1-flash#max"
+    },
+    "handoff": {
       "model": "opencode-go/deepseek-v4.1-flash#max"
     },
     // Dedicated primaries replace the built-ins: disabled removes them from

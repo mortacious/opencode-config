@@ -224,6 +224,9 @@ permissions:
   - action: progress
     resource: "*"
     effect: allow
+  - action: handoff_start
+    resource: "*"
+    effect: deny
   - action: report
     resource: "*"
     effect: deny

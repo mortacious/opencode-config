@@ -323,6 +323,19 @@ else
   echo "OK: progress plugin deps installed."
 fi
 
+# --- handoff-bridge plugin package (plugin-src/handoff-bridge) ---
+# Registered in opencode.jsonc "plugins" as an object entry with options
+# { "package": "./plugin-src/handoff-bridge", options: {...} }. It is a local
+# plugin package with its own dependencies (@opencode/plugin plus the
+# OpenTUI/solid peers for its ./tui entry), resolved from its own node_modules -
+# so it needs its own install step here.
+echo "Installing handoff-bridge plugin deps (plugin-src/handoff-bridge)..."
+if ! ( cd "$CONFIG_DIR/plugin-src/handoff-bridge" && npm install --no-audit --no-fund ); then
+  echo "WARNING: failed to install handoff-bridge plugin deps; the plugin will not load." >&2
+else
+  echo "OK: handoff-bridge plugin deps installed."
+fi
+
 # --- kernel plugin package (plugin-src/kernel) ---
 # The kernel tool host/plugin lives in plugin-src/kernel. Its package.json
 # declares runtime dependencies (@opentui/core, @opentui/solid, solid-js) that

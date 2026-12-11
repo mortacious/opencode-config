@@ -9,7 +9,7 @@
     "vision": { "model": "openrouter/z-ai/glm-5.3-flash#max", "description": "image, screenshot, diagram and visual PDF inspection; requires a vision-capable model" },
     "tiny": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max", "description": "session titles and compaction summaries" }
   },
-  "agents": { "orchestrator": "default", "sidekick": "task", "analyst": "task", "reviewer": "task", "title": "tiny", "compaction": "tiny" },
+  "agents": { "orchestrator": "default", "sidekick": "task", "analyst": "task", "reviewer": "task", "handoff": "task", "title": "tiny", "compaction": "tiny" },
   "escalation": ["smol", "task", "slow"],
   "tools": { "deny": ["counsel_*"] }
 }

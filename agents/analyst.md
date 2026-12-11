@@ -351,6 +351,9 @@ permissions:
   - action: progress
     resource: "*"
     effect: deny
+  - action: handoff_start
+    resource: "*"
+    effect: deny
   - action: "todowrite"
     resource: "*"
     effect: deny

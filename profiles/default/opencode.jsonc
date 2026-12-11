@@ -6,6 +6,7 @@
     "sidekick": { "model": "opencode-go/deepseek-v4.1-flash#max" },
     "analyst": { "model": "opencode-go/deepseek-v4.1-flash#max" },
     "reviewer": { "model": "opencode-go/deepseek-v4.1-flash#max" },
+    "handoff": { "model": "opencode-go/deepseek-v4.1-flash#max" },
     "title": { "model": "opencode-go/deepseek-v4.1-flash#high" },
     "compaction": { "model": "opencode-go/deepseek-v4.1-flash#high" }
   },

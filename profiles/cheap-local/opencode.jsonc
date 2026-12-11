@@ -6,6 +6,7 @@
     "sidekick": { "model": "Amenable Thor 1/qwen38-flash-next" },
     "analyst": { "model": "Amenable Thor 1/qwen38-flash-next" },
     "reviewer": { "model": "Amenable Thor 1/qwen38-flash-next" },
+    "handoff": { "model": "Amenable Thor 1/qwen38-flash-next" },
     "title": { "model": "Amenable Thor 1/qwen38-flash-next#medium" },
     "compaction": { "model": "Amenable Thor 1/qwen38-flash-next#medium" }
   },

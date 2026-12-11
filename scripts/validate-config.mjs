@@ -42,7 +42,8 @@ const BUILTIN_AGENTS = new Set(['title', 'general', 'compaction', 'summary']);
 // that are bare lowercase words (grep, glob, question, todowrite, prune from
 // opencode-dcp). The kernel plugin's tool ids are listed explicitly: kernel is
 // a bare word and kernel_export would otherwise look for an mcp server named
-// "kernel". "*" is the blanket wildcard.
+// "kernel"; the same applies to the handoff-bridge plugin's handoff_start.
+// "*" is the blanket wildcard.
 const CANONICAL_ACTIONS = new Set([
   'read',
   'edit',
@@ -58,6 +59,7 @@ const CANONICAL_ACTIONS = new Set([
   'prune',
   'kernel',
   'kernel_export',
+  'handoff_start',
   'report',
   'progress',
   'question',
@@ -79,7 +81,7 @@ const PLAN_LOG_LIMIT = 6144;
 const PLAN_LOG_MAX_LINES = 80;
 const SKILL_DESCRIPTION_LIMIT = 1024;
 const VISIBLE_SKILL_DESCRIPTION_LIMIT = 200;
-const AGENT_FRONTMATTER_KEYS = new Set(['description', 'mode', 'permissions']);
+const AGENT_FRONTMATTER_KEYS = new Set(['description', 'mode', 'permissions', 'hidden']);
 
 // A `{ "disabled": true }` entry removes a built-in agent from the config and
 // carries no model pin, so the pin checks skip it. Opencode's own builtin ids
@@ -782,12 +784,13 @@ check(`every model-visible skill description starts with "Use when" and is at mo
   return summarize(bad, `${visible} model-visible skills have "Use when" descriptions`);
 });
 
-check('ASCII-only across agents/, skills/, AGENTS.md, opencode.jsonc, scripts/*.mjs, scripts/*.sh, plugin-src/**/*.{js,mjs,py}', () => {
+check('ASCII-only across agents/, skills/, commands/, AGENTS.md, opencode.jsonc, scripts/*.mjs, scripts/*.sh, plugin-src/**/*.{js,mjs,py}', () => {
   const targets = [];
   targets.push(...listFiles(path.join(ROOT, 'agents'), true));
   targets.push(
     ...listFiles(path.join(ROOT, 'skills'), true).filter((file) => !isVendoredSkillPath(file)),
   );
+  targets.push(...listFiles(path.join(ROOT, 'commands'), true));
   targets.push(
     ...listFiles(path.join(ROOT, 'plugin-src'), true).filter(
       (f) => f.endsWith('.js') || f.endsWith('.mjs') || f.endsWith('.py'),
@@ -1361,6 +1364,94 @@ check('default_agent resolves to agents/<name>.md; exactly one mode:primary agen
   return summarize(
     bad,
     `default_agent "${String(defaultAgent)}" resolves; exactly one mode:primary agent; mode:all agents are primary-capable but not counted`,
+  );
+});
+
+// Export target files declared by a package.json "exports" value: a plain
+// string, or an object whose string values (condition maps included) are
+// targets. Non-relative target strings are ignored by the caller.
+function exportTargets(exports) {
+  const out = [];
+  if (typeof exports === 'string') {
+    out.push(exports);
+  } else if (exports && typeof exports === 'object' && !Array.isArray(exports)) {
+    for (const value of Object.values(exports)) {
+      out.push(...exportTargets(value));
+    }
+  }
+  return out;
+}
+
+check('every commands/*.md has a frontmatter description and every local plugins[] package export resolves', () => {
+  const bad = [];
+
+  const commandsDir = path.join(ROOT, 'commands');
+  let commands = 0;
+  if (isDir(commandsDir)) {
+    for (const file of listFiles(commandsDir, false).filter((f) => f.endsWith('.md'))) {
+      commands += 1;
+      let fm;
+      try {
+        fm = parseFrontmatter(readText(file));
+      } catch (error) {
+        bad.push(`${rel(file)}: unreadable (${firstLine(error.message)})`);
+        continue;
+      }
+      if (!fm) {
+        bad.push(`${rel(file)}: missing or unclosed frontmatter`);
+        continue;
+      }
+      if (typeof fm.values.description !== 'string' || fm.values.description.trim() === '') {
+        bad.push(`${rel(file)}: missing description`);
+      }
+      const commandAgent =
+        typeof fm.values.agent === 'string' ? fm.values.agent.trim() : '';
+      if (commandAgent !== '' && !isFile(path.join(ROOT, 'agents', `${commandAgent}.md`))) {
+        bad.push(`${rel(file)}: agent "${commandAgent}" has no agents/${commandAgent}.md`);
+      }
+    }
+  }
+
+  const cfg = loadBaseConfig().config;
+  const entries = cfg && Array.isArray(cfg.plugins) ? cfg.plugins : [];
+  let local = 0;
+  for (const entry of entries) {
+    const pkg = typeof entry === 'string' ? entry : entry && typeof entry === 'object' ? entry.package : undefined;
+    if (typeof pkg !== 'string' || !pkg.startsWith('./')) continue;
+    local += 1;
+    const dir = path.resolve(ROOT, pkg);
+    if (!isDir(dir)) {
+      bad.push(`opencode.jsonc: plugin "${pkg}" is not a directory`);
+      continue;
+    }
+    const packageFile = path.join(dir, 'package.json');
+    if (!isFile(packageFile)) {
+      bad.push(`opencode.jsonc: plugin "${pkg}" has no package.json`);
+      continue;
+    }
+    let data;
+    try {
+      data = JSON.parse(readText(packageFile));
+    } catch (error) {
+      bad.push(`${rel(packageFile)}: not valid JSON (${firstLine(error.message)})`);
+      continue;
+    }
+    if (data.exports !== undefined) {
+      const targets = exportTargets(data.exports);
+      for (const target of targets) {
+        if (typeof target !== 'string' || !target.startsWith('./')) continue;
+        if (!isFile(path.resolve(dir, target))) {
+          bad.push(`${rel(packageFile)}: exports "${target}" does not exist`);
+        }
+      }
+    } else if (!['index.ts', 'index.tsx', 'index.js'].some((name) => isFile(path.join(dir, name)))) {
+      bad.push(`${rel(packageFile)}: no entry (exports or index.{ts,tsx,js})`);
+    }
+  }
+
+  return summarize(
+    bad,
+    `${commands} command files and ${local} local plugin packages valid`,
   );
 });
 

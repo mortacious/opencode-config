@@ -9,7 +9,7 @@
     "vision": { "model": "", "description": "image, screenshot, diagram and visual PDF inspection; requires a vision-capable model" },
     "tiny": { "model": "Amenable Thor 1/qwen38-flash-next#medium", "description": "session titles and compaction summaries" }
   },
-  "agents": { "orchestrator": "default", "sidekick": "task", "analyst": "task", "reviewer": "task", "title": "tiny", "compaction": "tiny" },
+  "agents": { "orchestrator": "default", "sidekick": "task", "analyst": "task", "reviewer": "task", "handoff": "task", "title": "tiny", "compaction": "tiny" },
   "escalation": ["smol", "task", "slow"],
   "tools": { "deny": ["counsel_*"] }
 }

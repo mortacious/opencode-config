@@ -9,7 +9,7 @@
     "vision": { "model": "opencode-go/glm-5.3-flash", "description": "image, screenshot, diagram and visual PDF inspection; requires a vision-capable model" },
     "tiny": { "model": "opencode-go/deepseek-v4.1-flash#high", "description": "session titles and compaction summaries" }
   },
-  "agents": { "orchestrator": "default", "sidekick": "task", "analyst": "task", "reviewer": "task", "title": "tiny", "compaction": "tiny" },
+  "agents": { "orchestrator": "default", "sidekick": "task", "analyst": "task", "reviewer": "task", "handoff": "task", "title": "tiny", "compaction": "tiny" },
   "escalation": ["smol", "task", "slow"],
   "tools": { "deny": [] }
 }

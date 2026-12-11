@@ -37,6 +37,18 @@ The todo tool is the live progress view; `.plans/` holds the plan and decisions.
 - The last item is "Verify and report".
 - After compaction or `prune`, rebuild the list from `## Plan`.
 
+## Notebook
+
+`lab-notebook/` is the durable research record; `.plans/` stays the compact branch log.
+
+- Flow: reserve an EXP id -> `experiment-task` (record plus predictions committed before the run)
+  -> human gate -> `notebook-task` for the approved index update.
+- Consolidate at phase end, when a budget fired twice, or on `/notebook consolidate`.
+- Question changes: proposal block -> user OK -> `QUESTIONS.md` plus one `CHANGELOG.md` line.
+- Validate with `python3 skills/research-lab-notebook/scripts/validate-notebook.py <project> --strict`.
+- Schemas: see `docs/notebook-skill-summary.md` and the vendored
+  `skills/research-lab-notebook/references/`.
+
 ## Situation map
 
 | Situation | Skill |
@@ -52,6 +64,7 @@ The todo tool is the live progress view; `.plans/` holds the plan and decisions.
 | Auditing a code diff or a scientific artifact | `fusion-code-review` |
 | Critiquing a plan before execution | `plan-review` |
 | External facts, citations, source selection | `fusion-research-methodology` |
+| Research project with lab-notebook/ | notebook-rules, experiment-task, notebook-task |
 | A repeated workflow that should become reusable | `reflect` |
 | Clarity refactor with no behavior change | `simplify` |
 | Profile, model, or role changes | `create-profile` |

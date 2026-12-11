@@ -340,6 +340,13 @@ When the project has `lab-notebook/`: load `notebook-rules`, reserve an `EXP-NNN
 first run), run the human gate, then dispatch `notebook-task` for the index update. Consolidate at
 the end of a plan phase. Change a research question only after the user's OK.
 
+## Counsel
+Counsel is a last resort: use your own tools and `analyst` first. Call `counsel_ask` only when a
+concrete knowledge gap remains that neither can close, with a required `need` of at least 20
+characters stating what was tried. The user's `/counsel "<topic>"` command is always valid. On
+quota or availability errors, continue without counsel and tell the user. Report each call as
+`counsel: <mode>, need: <need>`.
+
 ## Roles and escalation
 The bootstrap injection shows the profile's roles, their literal models, and the agent defaults.
 Pick the role by the task's difficulty and pass its literal model id in the `subagent` call's

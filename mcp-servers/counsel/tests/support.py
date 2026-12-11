@@ -65,9 +65,11 @@ class StubLumo:
         self.error = error
         self._available = available
         self.calls: list[dict] = []
+        self.system_prompts: list = []
 
     def run(self, user_text, thinking, system_prompt=None):
         self.calls.append({"text": user_text, "thinking": thinking, "system_prompt": system_prompt})
+        self.system_prompts.append(system_prompt)
         if self.error is not None:
             raise self.error
         return self.result
@@ -87,6 +89,7 @@ class StubClaude:
         self.error = error
         self.calls: list[dict] = []
         self._available = True
+        self.system_prompts: list = []
 
     def run(self, user_text, images, add_dirs, thinking, stop_on_quota_warning=False, system_prompt=None):
         self.calls.append(
@@ -99,6 +102,7 @@ class StubClaude:
                 "system_prompt": system_prompt,
             }
         )
+        self.system_prompts.append(system_prompt)
         if self.error is not None:
             raise self.error
         return self.result

@@ -1,5 +1,4 @@
 import json
-import os
 import tempfile
 import unittest
 from datetime import datetime
@@ -267,17 +266,16 @@ class ServerTests(unittest.TestCase):
 
     # -- system prompt ---------------------------------------------------
 
-    def test_system_prompt_reaches_backends(self):
-        prompt = "You are an advisor for a decision."
-        self.service.research("q", backend="lumo", paths=[], system_prompt=prompt)
-        self.assertEqual(self.lumo.calls[-1]["system_prompt"], prompt)
-        self.service.research("q", backend="claude", paths=[], system_prompt=prompt)
-        self.assertEqual(self.claude.calls[-1]["system_prompt"], prompt)
-        self.service.research_compare("q", paths=[], system_prompt=prompt)
-        self.assertEqual(self.lumo.calls[-1]["system_prompt"], prompt)
-        self.assertEqual(self.claude.calls[-1]["system_prompt"], prompt)
+    def test_system_prompt_reaches_stubs(self):
+        self.service.research("q", backend="lumo", paths=[], system_prompt="ADVISE")
+        self.assertEqual(self.lumo.system_prompts[-1], "ADVISE")
+        self.service.research("q", backend="claude", paths=[], system_prompt="ADVISE")
+        self.assertEqual(self.claude.system_prompts[-1], "ADVISE")
+        self.service.research_compare("q", paths=[], system_prompt="ADVISE")
+        self.assertEqual(self.lumo.system_prompts[-1], "ADVISE")
+        self.assertEqual(self.claude.system_prompts[-1], "ADVISE")
         self.service.research("q", backend="lumo", paths=[])
-        self.assertIsNone(self.lumo.calls[-1]["system_prompt"])
+        self.assertIsNone(self.lumo.system_prompts[-1])
 
 
 class NeedTests(unittest.TestCase):
@@ -296,7 +294,14 @@ class ModeTests(unittest.TestCase):
         config = {"modes": {"research": "research prompt", "advise": "advise prompt"}}
         self.assertEqual(server.mode_prompt(config, "research"), "research prompt")
         self.assertEqual(server.mode_prompt(config, "advise"), "advise prompt")
-        self.assertIsNone(server.mode_prompt(config, "unknown"))
+
+    def test_mode_prompt_returns_none_for_unknown_or_invalid(self):
+        self.assertIsNone(server.mode_prompt({"modes": {"research": "p"}}, "unknown"))
+        self.assertIsNone(server.mode_prompt({}, "research"))
+        self.assertIsNone(server.mode_prompt({"modes": "research"}, "research"))
+        self.assertIsNone(server.mode_prompt({"modes": {"research": ""}}, "research"))
+        self.assertIsNone(server.mode_prompt({"modes": {"research": "   "}}, "research"))
+        self.assertIsNone(server.mode_prompt(None, "research"))
 
 
 class UsageLogTests(unittest.TestCase):
@@ -304,7 +309,7 @@ class UsageLogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "nested" / "logs" / "usage.jsonl"
             question = "what did I try and what knowledge am I missing"
-            with mock.patch.dict(os.environ, {"COUNSEL_USAGE_LOG": str(path)}):
+            with mock.patch.object(server, "USAGE_LOG", path):
                 server.record_usage("research", "lumo", question)
             lines = path.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(lines), 1)

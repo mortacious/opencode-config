@@ -92,43 +92,38 @@ def _capability(config: dict, backend: str, key: str) -> bool:
 # ---------------------------------------------------------------------------
 # need, mode, and usage log
 
-USAGE_LOG_PATH = "~/.local/state/opencode/counsel/logs/usage.jsonl"
-NEED_MIN_CHARS = 20
-MODES = ("research", "advise")
-NEED_REQUIRED_DETAIL = "state what you tried and the missing knowledge (at least 20 characters)"
+USAGE_LOG = Path(
+    os.environ.get("COUNSEL_USAGE_LOG", "~/.local/state/opencode/counsel/logs/usage.jsonl")
+).expanduser()
 
 
 def validate_need(need) -> str | None:
-    if not isinstance(need, str) or len(need.strip()) < NEED_MIN_CHARS:
+    if not isinstance(need, str) or len(need.strip()) < 20:
         return "need_required"
     return None
 
 
 def mode_prompt(config: dict, mode: str) -> str | None:
-    if mode not in MODES:
-        return None
-    value = ((config or {}).get("modes") or {}).get(mode)
-    return value if isinstance(value, str) else None
+    modes = config.get("modes") if isinstance(config, dict) else None
+    if isinstance(modes, dict) and mode in ("research", "advise"):
+        value = modes.get(mode)
+        if isinstance(value, str) and value.strip():
+            return value
+    return None
 
 
-def usage_log_path() -> Path:
-    override = os.environ.get("COUNSEL_USAGE_LOG")
-    return Path(_expanded(override or USAGE_LOG_PATH))
-
-
-def record_usage(mode: str, backend: str, need) -> None:
+def record_usage(mode: str, backend: str, need: str) -> None:
     try:
-        path = usage_log_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
+        USAGE_LOG.parent.mkdir(parents=True, exist_ok=True)
         entry = {
             "date": datetime.now(timezone.utc).isoformat(),
             "mode": mode,
             "backend": backend,
-            "need_length": len(need.strip()) if isinstance(need, str) else 0,
+            "need_length": len(need) if isinstance(need, str) else 0,
         }
-        with path.open("a", encoding="utf-8") as handle:
-            handle.write(json.dumps(entry, ensure_ascii=True) + "\n")
-    except (OSError, TypeError, ValueError):
+        with USAGE_LOG.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
+    except OSError:
         pass
 
 
@@ -1028,13 +1023,13 @@ async def ask(
     """
     chosen = backend if backend in ("lumo", "claude") else "lumo"
     try:
-        if validate_need(need) == "need_required":
-            return error_block(chosen, "need_required", NEED_REQUIRED_DETAIL)
-        if mode not in MODES:
+        if validate_need(need):
+            return error_block(chosen, "need_required", "state what you tried and the missing knowledge (at least 20 characters)")
+        prompt = mode_prompt(load_config(), mode)
+        if prompt is None:
             return error_block(chosen, "backend_error", "mode must be research or advise")
-        service = get_service()
-        system_prompt = mode_prompt(service.config, mode)
         record_usage(mode, chosen, need)
+        service = get_service()
         service.set_workspace(await resolve_workspace(ctx))
         return await asyncio.to_thread(
             service.research,
@@ -1045,7 +1040,7 @@ async def ask(
             attachments or [],
             min_headroom_percent,
             stop_on_quota_warning,
-            system_prompt,
+            system_prompt=prompt,
         )
     except Exception as exc:
         return _tool_error(chosen, exc)
@@ -1068,13 +1063,13 @@ async def compare(
     Ask both enabled counsel backends and return two separated answers.
     """
     try:
-        if validate_need(need) == "need_required":
-            return error_block("lumo", "need_required", NEED_REQUIRED_DETAIL)
-        if mode not in MODES:
+        if validate_need(need):
+            return error_block("lumo", "need_required", "state what you tried and the missing knowledge (at least 20 characters)")
+        prompt = mode_prompt(load_config(), mode)
+        if prompt is None:
             return error_block("lumo", "backend_error", "mode must be research or advise")
-        service = get_service()
-        system_prompt = mode_prompt(service.config, mode)
         record_usage(mode, "compare", need)
+        service = get_service()
         service.set_workspace(await resolve_workspace(ctx))
         return await asyncio.to_thread(
             service.research_compare,
@@ -1084,7 +1079,7 @@ async def compare(
             attachments or [],
             min_headroom_percent,
             stop_on_quota_warning,
-            system_prompt,
+            system_prompt=prompt,
         )
     except Exception as exc:
         return _tool_error("lumo", exc)

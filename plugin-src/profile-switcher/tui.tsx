@@ -47,7 +47,7 @@ import {
   type ProfileCurrentResult,
   type ProfileListResult,
   type ProfileSetResult,
-  type ProfileTierModelEntry,
+  type ProfileRoleModelEntry,
 } from "./rpc.js";
 
 function errorText(err: unknown): string {
@@ -135,9 +135,9 @@ export default Plugin.define({
 
     const [active, setActive] = createSignal("default");
     const [agents, setAgents] = createSignal<ProfileAgentModelEntry[]>([]);
-    // The active profile's authored tier rows, empty when the profile authors
-    // no readable tiers.json (the legacy per-agent fallback).
-    const [tiers, setTiers] = createSignal<ProfileTierModelEntry[]>([]);
+    // The active profile's authored role rows, empty when the profile authors
+    // no readable roles.json (the legacy per-agent fallback).
+    const [roles, setRoles] = createSignal<ProfileRoleModelEntry[]>([]);
 
     const rpc = context.client.rpc(Profile);
 
@@ -337,7 +337,7 @@ export default Plugin.define({
       )) as ProfileCurrentResult;
       setActive(current.active);
       setAgents(current.agents ?? []);
-      setTiers(current.tiers ?? []);
+      setRoles(current.roles ?? []);
       // A window opened while another window already switched (or launched
       // with `oc <profile>`) starts with a stale cache; refresh it once here
       // so its first new session sees the active profile's models.
@@ -377,11 +377,11 @@ export default Plugin.define({
           setAgents(data.agents as ProfileAgentModelEntry[]);
         }
         if (data) {
-          // The tier table always follows the event's active profile: a
-          // profile without authored tiers clears it (legacy agent rows).
-          setTiers(
-            Array.isArray(data.tiers)
-              ? (data.tiers as ProfileTierModelEntry[])
+          // The role table always follows the event's active profile: a
+          // profile without authored roles clears it (legacy agent rows).
+          setRoles(
+            Array.isArray(data.roles)
+              ? (data.roles as ProfileRoleModelEntry[])
               : []
           );
         }
@@ -421,7 +421,7 @@ export default Plugin.define({
             )) as ProfileCurrentResult;
             setActive(current.active);
             setAgents(current.agents ?? []);
-            setTiers(current.tiers ?? []);
+            setRoles(current.roles ?? []);
           } catch {
             // background refresh is best-effort
           }
@@ -565,9 +565,9 @@ export default Plugin.define({
     }
 
     // Collapsible sidebar section: header "Profile: <active> (n)" with an
-    // arrow, and (when expanded) either the active profile's authored tiers as
-    // muted "<tier>  <model>" rows (tiers.json), or - for a profile that authors
-    // no readable tier table - one muted "<agent>  <model>" row per agent
+    // arrow, and (when expanded) either the active profile's authored roles as
+    // muted "<role>  <model>" rows (roles.json), or - for a profile that authors
+    // no readable role table - one muted "<agent>  <model>" row per agent
     // (legacy fallback). Storage key "sidebar", default collapsed, durable.
     // With no known agents it degrades to the original static
     // "Profile: <active>" line.
@@ -586,7 +586,7 @@ export default Plugin.define({
         const measured = rootBox?.width;
         if (typeof measured === "number" && measured > 0) setWidth(measured);
       });
-      // Each tier/agent row is a 2-column bullet plus a bold label plus the
+      // Each role/agent row is a 2-column bullet plus a bold label plus the
       // muted model, indented by one 2-column gap after the bullet. The model
       // is truncated to the columns left over, so the label always stays
       // visible and the row never exceeds the measured width.
@@ -640,14 +640,14 @@ export default Plugin.define({
                   {"Profile: " +
                     active() +
                     " (" +
-                    (tiers().length > 0 ? tiers().length : agents().length) +
+                    (roles().length > 0 ? roles().length : agents().length) +
                     ")"}
                 </b>
               </text>
             </box>
             <Show when={view.open}>
               <Show
-                when={tiers().length > 0}
+                when={roles().length > 0}
                 fallback={
                   <For each={agents()}>
                     {(entry) => (
@@ -679,7 +679,7 @@ export default Plugin.define({
                   </For>
                 }
               >
-                <For each={tiers()}>
+                <For each={roles()}>
                   {(entry) => (
                     <box flexDirection="row">
                       <text
@@ -694,7 +694,7 @@ export default Plugin.define({
                         wrapMode="none"
                         truncate
                       >
-                        <b>{entry.tier}</b>
+                        <b>{entry.role}</b>
                       </text>
                       <text
                         fg={context.theme.text.muted}
@@ -702,7 +702,7 @@ export default Plugin.define({
                         truncate
                       >
                         {"  " +
-                          truncate(entry.model, modelWidth(entry.tier))}
+                          truncate(entry.model, modelWidth(entry.role))}
                       </text>
                     </box>
                   )}

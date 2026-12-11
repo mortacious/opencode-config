@@ -407,13 +407,13 @@ PROFILE_EOF
   echo "OK: created default profile overlay."
 fi
 
-# --- tier overlays ---
-# Tier-managed profiles author tiers.json; their opencode.jsonc overlay is
-# GENERATED from it. Regenerate every tier-managed overlay so no launch reads a
+# --- role overlays ---
+# Role-managed profiles author roles.json; their opencode.jsonc overlay is
+# GENERATED from it. Regenerate every role-managed overlay so no launch reads a
 # stale expansion (the profile-switcher plugin only applies pins from the
 # overlay). A sync failure aborts the bootstrap.
-echo "Syncing tier-managed profile overlays..."
-node "$CONFIG_DIR/scripts/tiers-sync.mjs" --all
+echo "Syncing role-managed profile overlays..."
+node "$CONFIG_DIR/scripts/roles-sync.mjs" --all
 
 # --- kernel/debugger runtime prerequisites ---
 # The kernel plugin needs a host Python with jupyter_client, a kernel

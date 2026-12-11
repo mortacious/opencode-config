@@ -1,8 +1,8 @@
 // fusion-bootstrap profile resolution tests.
 //
-// The bootstrap picks the profile whose tier table it injects from the
+// The bootstrap picks the profile whose role table it injects from the
 // session's own directory, resolved by plugin-src/shared/active-profile.js,
-// except that a record naming a profile without profiles/<name>/tiers.json is
+// except that a record naming a profile without profiles/<name>/roles.json is
 // skipped as stale:
 //   launched OPENCODE_CONFIG overlay > OC_PROFILE > location record > global record > default
 //
@@ -49,8 +49,8 @@ function makeConfigDir() {
     mkdirSync(dir, { recursive: true });
     writeFileSync(path.join(dir, "opencode.jsonc"), "{}\n");
     writeFileSync(
-      path.join(dir, "tiers.json"),
-      JSON.stringify({ tiers: {}, agents: {} }, null, 2) + "\n",
+      path.join(dir, "roles.json"),
+      JSON.stringify({ roles: {}, agents: {} }, null, 2) + "\n",
     );
   }
   return root;
@@ -66,9 +66,9 @@ function makeDir(configDir, name) {
   return dir;
 }
 
-function writeTiers(configDir, name, data) {
+function writeRoles(configDir, name, data) {
   writeFileSync(
-    path.join(configDir, "profiles", name, "tiers.json"),
+    path.join(configDir, "profiles", name, "roles.json"),
     JSON.stringify(data, null, 2) + "\n",
   );
 }
@@ -175,10 +175,10 @@ test("the last usable global record is the fallback for an unrecorded directory"
   assert.equal(resolveActiveProfile({}, configDir, makeDir(configDir, "other")), "cheap-local");
 });
 
-test("a stale record without tiers.json is skipped for the next candidate", () => {
+test("a stale record without roles.json is skipped for the next candidate", () => {
   const configDir = makeConfigDir();
   const dir = makeDir(configDir, "work");
-  rmSync(path.join(configDir, "profiles", "nightsense", "tiers.json"));
+  rmSync(path.join(configDir, "profiles", "nightsense", "roles.json"));
   writeState(configDir, [
     "location\t" + dir + "\tnightsense",
     "global\tcheap-local",
@@ -188,7 +188,7 @@ test("a stale record without tiers.json is skipped for the next candidate", () =
 
 test("a stale global record falls through to default", () => {
   const configDir = makeConfigDir();
-  rmSync(path.join(configDir, "profiles", "nightsense", "tiers.json"));
+  rmSync(path.join(configDir, "profiles", "nightsense", "roles.json"));
   writeState(configDir, ["global\tnightsense"]);
   assert.equal(resolveActiveProfile({}, configDir, makeDir(configDir, "work")), "default");
 });
@@ -211,13 +211,15 @@ test("no state file resolves to default", () => {
   );
 });
 
-test("OC_PROFILE injects the named profile's tier table", async () => {
+test("OC_PROFILE injects the named profile's role table", async () => {
   const configDir = makeConfigDir();
-  writeTiers(configDir, "nightsense", {
-    tiers: {
-      small: { model: "test-provider/oc-one-off", description: "one-off tier" },
+  writeRoles(configDir, "nightsense", {
+    roles: {
+      small: { model: "test-provider/oc-one-off", description: "one-off role" },
     },
     agents: { orchestrator: "small" },
+    escalation: ["small"],
+    tools: { deny: [] },
   });
   const handler = createContextHandler({
     configDir,
@@ -228,18 +230,20 @@ test("OC_PROFILE injects the named profile's tier table", async () => {
   const input = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(input);
   const text = injectedText(input);
-  assert.ok(text.includes('Model tiers (profile "nightsense"'));
-  assert.ok(text.includes("- small: test-provider/oc-one-off - one-off tier"));
+  assert.ok(text.includes('Roles (profile "nightsense"'));
+  assert.ok(text.includes("- small: test-provider/oc-one-off - one-off role"));
 });
 
 test("an invalid OC_PROFILE falls back to the usable global profile", async () => {
   const configDir = makeConfigDir();
   writeState(configDir, ["global\tcheap-local"]);
-  writeTiers(configDir, "cheap-local", {
-    tiers: {
-      medium: { model: "test-provider/oc-fallback", description: "fallback tier" },
+  writeRoles(configDir, "cheap-local", {
+    roles: {
+      medium: { model: "test-provider/oc-fallback", description: "fallback role" },
     },
     agents: { orchestrator: "medium" },
+    escalation: ["medium"],
+    tools: { deny: [] },
   });
   assert.equal(
     resolveActiveProfile({ OC_PROFILE: "ghost" }, configDir, ""),
@@ -254,6 +258,6 @@ test("an invalid OC_PROFILE falls back to the usable global profile", async () =
   const input = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(input);
   const text = injectedText(input);
-  assert.ok(text.includes('Model tiers (profile "cheap-local"'));
-  assert.ok(text.includes("- medium: test-provider/oc-fallback - fallback tier"));
+  assert.ok(text.includes('Roles (profile "cheap-local"'));
+  assert.ok(text.includes("- medium: test-provider/oc-fallback - fallback role"));
 });

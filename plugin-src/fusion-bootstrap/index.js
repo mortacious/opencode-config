@@ -9,13 +9,13 @@
 // without writing a transcript message, so nothing accumulates):
 //
 // - Primary sessions (any agent whose resolved info reports mode "primary")
-//   that the ACTIVE profile's tiers.json lists in its agents mapping: check the
+//   that the ACTIVE profile's roles.json lists in its agents mapping: check the
 //   skill catalog before acting; delegations load the fusion-delegation-spec
 //   skill and fill a dispatch template from its templates/ directory instead of
-//   a freehand task spec. When the profile carries tiers.json, a compact
-//   model-tier table is appended to the same part so the primary can pick a
-//   tier and pass its literal model id on the subagent call. A primary the
-//   mapping does not list (a project that ships its own agents) gets the tier
+//   a freehand task spec. When the profile carries roles.json, a compact
+//   model-role table is appended to the same part so the primary can pick a
+//   role and pass its literal model id on the subagent call. A primary the
+//   mapping does not list (a project that ships its own agents) gets the role
 //   table and the permission brief only, never the Fusion reminder. No roster
 //   list lives here: the mode comes from agent info and the mapping from the
 //   profile, so a new agents/<name>.md is picked up as-is.
@@ -42,9 +42,9 @@
 // (plugin-src/shared/active-profile.js): the launched overlay wins, then
 // OC_PROFILE, then that directory's location record in <config>/.active-profile,
 // then the last global record, then "default"; a candidate naming a profile
-// without profiles/<name>/tiers.json (the file this consumer needs) is skipped
-// as stale. Tier loading is fail-soft: a missing or invalid tiers.json simply
-// omits the block and never throws into the request. A tier whose authored
+// without profiles/<name>/roles.json (the file this consumer needs) is skipped
+// as stale. Role loading is fail-soft: a missing or invalid roles.json simply
+// omits the block and never throws into the request. A role whose authored
 // model is empty is rendered as "unavailable" and the primary is told not to
 // route work that needs it to any model.
 
@@ -89,22 +89,22 @@ function isSafeProfileName(name) {
   );
 }
 
-// The tier-table consumer needs profiles/<name>/tiers.json: a candidate naming
+// The role-table consumer needs profiles/<name>/roles.json: a candidate naming
 // a profile without it is stale (deleted, renamed, or overlay-only) and is
 // skipped rather than shadowing the next candidate. bin/opencode-profile and
 // the profile-switcher apply the equivalent check for the overlay they
 // consume.
-function profileHasTiers(configDir, name) {
+function profileHasRoles(configDir, name) {
   if (!isSafeProfileName(name)) return false;
   try {
-    return fs.statSync(join(configDir, "profiles", name, "tiers.json")).isFile();
+    return fs.statSync(join(configDir, "profiles", name, "roles.json")).isFile();
   } catch {
     return false;
   }
 }
 
-// The profile whose tiers apply to this call, resolved by the shared resolver
-// with this consumer's usability rule (profiles/<name>/tiers.json exists).
+// The profile whose roles apply to this call, resolved by the shared resolver
+// with this consumer's usability rule (profiles/<name>/roles.json exists).
 export function resolveActiveProfile(
   env = process.env,
   configDir = CONFIG_DIR,
@@ -114,33 +114,33 @@ export function resolveActiveProfile(
     env,
     configDir,
     directory,
-    profileExists: (name) => profileHasTiers(configDir, name),
+    profileExists: (name) => profileHasRoles(configDir, name),
   });
 }
 
-// Reads profiles/<name>/tiers.json fresh. Returns ordered rows
-// [{name, model, description}] plus the agent->tier mapping, or null on any
+// Reads profiles/<name>/roles.json fresh. Returns ordered rows
+// [{name, model, description}] plus the agent->role mapping, or null on any
 // miss (absent file, bad JSON, unexpected shape) - never throws. An empty
-// model is allowed and means the tier is unavailable in this profile, unless
+// model is allowed and means the role is unavailable in this profile, unless
 // an agent maps to it (defensive: the generator and validator reject that).
-export function loadTierTable(configDir, profile) {
+export function loadRoleTable(configDir, profile) {
   if (!isSafeProfileName(profile)) return null;
   let data;
   try {
     data = JSON.parse(
-      fs.readFileSync(join(configDir, "profiles", profile, "tiers.json"), "utf8"),
+      fs.readFileSync(join(configDir, "profiles", profile, "roles.json"), "utf8"),
     );
   } catch {
     return null;
   }
-  const tiers = data && typeof data === "object" ? data.tiers : null;
+  const roles = data && typeof data === "object" ? data.roles : null;
   const agents = data && typeof data === "object" ? data.agents : null;
-  if (!tiers || typeof tiers !== "object" || Array.isArray(tiers)) return null;
+  if (!roles || typeof roles !== "object" || Array.isArray(roles)) return null;
   if (!agents || typeof agents !== "object" || Array.isArray(agents)) return null;
   const entries = [];
   const models = new Map();
-  for (const name of Object.keys(tiers)) {
-    const entry = tiers[name];
+  for (const name of Object.keys(roles)) {
+    const entry = roles[name];
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
     if (typeof entry.model !== "string") return null;
     if (typeof entry.description !== "string") return null;
@@ -154,24 +154,22 @@ export function loadTierTable(configDir, profile) {
   if (entries.length === 0) return null;
   const mapping = {};
   for (const name of Object.keys(agents)) {
-    const tier = agents[name];
-    if (typeof tier !== "string" || !models.has(tier)) return null;
-    if (models.get(tier) === "") return null;
-    mapping[name] = tier;
+    const role = agents[name];
+    if (typeof role !== "string" || !models.has(role)) return null;
+    if (models.get(role) === "") return null;
+    mapping[name] = role;
   }
   if (Object.keys(mapping).length === 0) return null;
   return { profile, entries, mapping };
 }
 
-// Compact appended block: every authored tier with its model and description,
-// every agent's default tier, and the delegation policy. An empty model renders
+// Compact appended block: every authored role with its model and description,
+// every agent's default role, and the delegation policy. An empty model renders
 // as "unavailable" with one sentence telling the primary not to route work
 // there. Kept short because it rides every request.
-export function formatTierTable(table) {
+export function formatRoleTable(table) {
   if (!table) return "";
-  const lines = [
-    'Model tiers (profile "' + table.profile + '", authored in profiles/' + table.profile + "/tiers.json):",
-  ];
+  const lines = ['Roles (profile "' + table.profile + '"):'];
   let unavailable = false;
   for (const entry of table.entries) {
     if (entry.model === "") unavailable = true;
@@ -185,15 +183,15 @@ export function formatTierTable(table) {
   lines.push("- Agent defaults: " + defaults);
   if (unavailable) {
     lines.push(
-      "A tier marked unavailable has no model in this profile; do not route work " +
+      "A role marked unavailable has no model in this profile; do not route work " +
         "that needs it to any model, and tell the user it is unavailable.",
     );
   }
   lines.push(
-    "Policy: the agents mapping names each agent's default tier - a default, not a pin. " +
-      "Choose the tier by the task's difficulty; when it differs from the target agent's " +
-      "mapped tier (an unmapped agent defaults to the delegating agent's tier), state the " +
-      "reason in the spec's Model tier section. Pass the chosen tier's model id as the " +
+    "Policy: the agents mapping names each agent's default role - a default, not a pin. " +
+      "Choose the role by the task's difficulty; when it differs from the target agent's " +
+      "mapped role (an unmapped agent defaults to the delegating agent's role), state the " +
+      "reason in the spec's Model tier section. Pass the chosen role's model id as the " +
       "subagent tool's model parameter.",
   );
   return lines.join("\n");
@@ -359,7 +357,7 @@ function inject(input, text) {
 
 // Testable decision core: resolves parentage, picks the reminder for the
 // session kind, appends the session agent's permission brief, and appends the
-// active profile's tier table for primaries.
+// active profile's role table for primaries.
 // options: { configDir?, env?, getSession, getAgent?, location?, log? }
 // location is the plugin context's Location.Info, used only as a fallback for
 // the session directory.
@@ -455,7 +453,7 @@ export function createContextHandler(options = {}) {
 
   // The session's current directory, reread on every primary request: a
   // session_move changes it, so caching it would keep the previous profile's
-  // tier table until eviction or restart. Falls back to the plugin context's
+  // role table until eviction or restart. Falls back to the plugin context's
   // directory, then "".
   async function sessionDirectory(sessionID) {
     if (getSession && typeof sessionID === "string" && sessionID) {
@@ -502,19 +500,19 @@ export function createContextHandler(options = {}) {
       // this request; the next request retries.
       if ((await agentMode(agent)) !== "primary") return;
       // The Fusion reminder is for this configuration's own primaries: an agent
-      // listed in the active profile's tiers.json agents mapping. Any other
+      // listed in the active profile's roles.json agents mapping. Any other
       // primary (a project shipping its own agents) still gets the permission
-      // brief and the tier table, never the Fusion workflow nudge.
+      // brief and the role table, never the Fusion workflow nudge.
       const brief = await permissionBrief(agent);
       const directory = await sessionDirectory(input.sessionID);
       const profile = resolveActiveProfile(env, configDir, directory);
-      const tierTable = loadTierTable(configDir, profile);
+      const roleTable = loadRoleTable(configDir, profile);
       const wantsReminder =
-        tierTable !== null && Object.hasOwn(tierTable.mapping, agent);
+        roleTable !== null && Object.hasOwn(roleTable.mapping, agent);
       const parts = [];
       if (wantsReminder) parts.push(PRIMARY_REMINDER);
       if (brief) parts.push(brief);
-      if (tierTable) parts.push(formatTierTable(tierTable));
+      if (roleTable) parts.push(formatRoleTable(roleTable));
       if (parts.length === 0) return;
       inject(input, parts.join("\n\n"));
     } catch {
@@ -540,7 +538,7 @@ export default Plugin.define({
 
     const registration = await ctx.session.hook("context", onContext);
     console.log(
-      "[fusion-bootstrap] context hook registered (primary: any agent whose mode is primary, with active-profile tiers; child: SKILLS contract; both: permission brief)",
+      "[fusion-bootstrap] context hook registered (primary: any agent whose mode is primary, with active-profile roles; child: SKILLS contract; both: permission brief)",
     );
 
     return async () => {

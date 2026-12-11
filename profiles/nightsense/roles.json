@@ -1,0 +1,15 @@
+{
+  "roles": {
+    "default": { "model": "openrouter/z-ai/glm-5.3-flash#max", "description": "main session: orchestration, judgment, user dialogue" },
+    "slow": { "model": "openrouter/z-ai/glm-5.3-flash#max", "description": "hardest reasoning: architecture, novel design, final whole-branch review; top of the escalation ladder" },
+    "plan": { "model": "openrouter/z-ai/glm-5.3-flash#max", "description": "ordered implementation or research plans from a settled design" },
+    "task": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max", "description": "default worker: implementation, per-task review, research synthesis, experiments" },
+    "smol": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max", "description": "fast mechanical work: single-file edits, lint fixes, boilerplate, quick lookups" },
+    "commit": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max", "description": "commit and push execution, commit messages" },
+    "vision": { "model": "openrouter/z-ai/glm-5.3-flash#max", "description": "image, screenshot, diagram and visual PDF inspection; requires a vision-capable model" },
+    "tiny": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max", "description": "session titles and compaction summaries" }
+  },
+  "agents": { "orchestrator": "default", "sidekick": "task", "analyst": "task", "reviewer": "task", "title": "tiny", "compaction": "tiny" },
+  "escalation": ["smol", "task", "slow"],
+  "tools": { "deny": ["counsel_*"] }
+}

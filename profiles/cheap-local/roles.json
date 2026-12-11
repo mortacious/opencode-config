@@ -1,0 +1,15 @@
+{
+  "roles": {
+    "default": { "model": "Amenable Thor 1/qwen38-flash-next", "description": "main session: orchestration, judgment, user dialogue" },
+    "slow": { "model": "Amenable Thor 1/qwen38-flash-next", "description": "hardest reasoning: architecture, novel design, final whole-branch review; top of the escalation ladder" },
+    "plan": { "model": "Amenable Thor 1/qwen38-flash-next", "description": "ordered implementation or research plans from a settled design" },
+    "task": { "model": "Amenable Thor 1/qwen38-flash-next", "description": "default worker: implementation, per-task review, research synthesis, experiments" },
+    "smol": { "model": "Amenable Thor 1/qwen38-flash-next#medium", "description": "fast mechanical work: single-file edits, lint fixes, boilerplate, quick lookups" },
+    "commit": { "model": "Amenable Thor 1/qwen38-flash-next#medium", "description": "commit and push execution, commit messages" },
+    "vision": { "model": "", "description": "image, screenshot, diagram and visual PDF inspection; requires a vision-capable model" },
+    "tiny": { "model": "Amenable Thor 1/qwen38-flash-next#medium", "description": "session titles and compaction summaries" }
+  },
+  "agents": { "orchestrator": "default", "sidekick": "task", "analyst": "task", "reviewer": "task", "title": "tiny", "compaction": "tiny" },
+  "escalation": ["smol", "task", "slow"],
+  "tools": { "deny": ["counsel_*"] }
+}

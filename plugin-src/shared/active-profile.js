@@ -1,6 +1,6 @@
 // Shared active-profile resolution for the Fusion tree.
 //
-// The same precedence order is applied by the bootstrap's tier table, the
+// The same precedence order is applied by the bootstrap's role table, the
 // subagent cap, and the profile switcher:
 //   launched OPENCODE_CONFIG overlay
 //   > OC_PROFILE (one-off launch override, only when the profile is usable)
@@ -10,7 +10,7 @@
 //   > "default"
 //
 // Consumers pass profileExists to apply their own notion of usable: the
-// bootstrap requires profiles/<name>/tiers.json, the switcher requires the
+// bootstrap requires profiles/<name>/roles.json, the switcher requires the
 // profile overlay. A candidate the callback rejects is skipped and resolution
 // continues with the next one, so a stale record never shadows a usable
 // profile. This module is read-only: it never writes .active-profile.

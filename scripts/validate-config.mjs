@@ -21,10 +21,10 @@ import { fileURLToPath } from 'node:url';
 import {
   buildExpansion,
   diffOverlay,
-  listTierProfiles,
+  listRoleProfiles,
   parseModelRef,
-  validateTiersData,
-} from './tiers-sync.mjs';
+  validateRolesData,
+} from './roles-sync.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.argv[2] ?? path.join(HERE, '..'));
@@ -1180,40 +1180,48 @@ check('the discovered committer: commit/push allow, force/amend/worktree escapes
   );
 });
 
-check('profile tiers.json validates, providers/variants resolve, and overlays match', () => {
-  const profiles = listTierProfiles(ROOT);
-  if (profiles.length === 0) return { ok: true, reason: 'no tier files' };
+check('profile roles.json validates, providers/variants resolve, and overlays match', () => {
+  const profiles = listRoleProfiles(ROOT);
+  // Retired authored files: roles are the mapping now, so a tier file anywhere
+  // under profiles/ (including a profile that also carries roles.json) fails.
+  const tierRemnants = listFiles(path.join(ROOT, 'profiles'), true).filter(
+    (file) => path.basename(file) === 'tiers.json',
+  );
+  if (profiles.length === 0 && tierRemnants.length === 0) {
+    return { ok: true, reason: 'no role files' };
+  }
   const cfg = loadBaseConfig().config;
   const providers = providerIds(cfg);
   const variants = declaredVariants(cfg);
-  const agentNames = agentMarkdownFiles().map((file) => path.basename(file, '.md'));
   const bad = [];
+  for (const file of tierRemnants) {
+    bad.push(`${rel(file)}: retired tier file (roles are authored in roles.json)`);
+  }
   let pins = 0;
   for (const name of profiles) {
-    const tiersFile = path.join(ROOT, 'profiles', name, 'tiers.json');
+    const rolesFile = path.join(ROOT, 'profiles', name, 'roles.json');
     let data;
     try {
-      data = JSON.parse(readText(tiersFile));
+      data = JSON.parse(readText(rolesFile));
     } catch (error) {
-      bad.push(`${rel(tiersFile)}: not valid JSON (${firstLine(error.message)})`);
+      bad.push(`${rel(rolesFile)}: not valid JSON (${firstLine(error.message)})`);
       continue;
     }
-    const shapeErrors = validateTiersData(data, agentNames);
+    const shapeErrors = validateRolesData(data);
     if (shapeErrors.length > 0) {
-      for (const error of shapeErrors) bad.push(`${rel(tiersFile)}: ${error}`);
+      for (const error of shapeErrors) bad.push(`${rel(rolesFile)}: ${error}`);
       continue;
     }
-    for (const tier of Object.keys(data.tiers)) {
-      const model = data.tiers[tier].model;
-      // An empty model makes the tier unavailable in this profile; shape
-      // validation already guarantees no agent maps to it, so there is no
+    for (const role of Object.keys(data.roles)) {
+      const model = data.roles[role].model;
+      // An empty model makes the role unavailable in this profile; there is no
       // provider/model/variant pin to resolve.
       if (typeof model === 'string' && model.trim() === '') continue;
       const parsed = parseModelRef(model);
       if (!parsed) continue; // shape validation already reported it
       if (!providers.has(parsed.provider)) {
         bad.push(
-          `${rel(tiersFile)}: tier "${tier}" provider "${parsed.provider}" is not a configured provider`,
+          `${rel(rolesFile)}: role "${role}" provider "${parsed.provider}" is not a configured provider`,
         );
         continue;
       }
@@ -1223,7 +1231,7 @@ check('profile tiers.json validates, providers/variants resolve, and overlays ma
       const ids = declared ? declared.get(parsed.model) : undefined;
       if (parsed.variant !== null && ids && !ids.has(parsed.variant)) {
         bad.push(
-          `${rel(tiersFile)}: tier "${tier}" variant "#${parsed.variant}" is not declared for ` +
+          `${rel(rolesFile)}: role "${role}" variant "#${parsed.variant}" is not declared for ` +
             `${parsed.provider}/${parsed.model} (declared: ${[...ids].join(', ') || 'none'})`,
         );
       }
@@ -1242,7 +1250,7 @@ check('profile tiers.json validates, providers/variants resolve, and overlays ma
   }
   return summarize(
     bad,
-    `${profiles.length} tier profiles validate, ${pins} agent pins match their generated overlays`,
+    `${profiles.length} role profiles validate, ${pins} agent pins match their generated overlays`,
   );
 });
 

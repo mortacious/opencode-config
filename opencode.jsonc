@@ -173,6 +173,7 @@
           // unlike glm-5.3-flash, this route accepts native reasoning_effort, so variants set it directly
           "variants": [
             { "id": "max", "settings": { "reasoningEffort": "max" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
             { "id": "none", "settings": { "reasoningEffort": "none" } }
           ]
         },

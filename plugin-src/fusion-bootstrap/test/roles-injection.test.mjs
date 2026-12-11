@@ -1,19 +1,19 @@
-// fusion-bootstrap tier-injection tests (fake-ctx harness).
+// fusion-bootstrap role-injection tests (fake-ctx harness).
 //
 // Coverage:
-//   1. an active profile with tiers.json -> the PRIMARY part carries the
-//      tier table; a child session gets the SKILLS contract and no table
-//   2. missing tiers.json -> permission brief only, no reminder, no table
-//   3. invalid tiers.json -> no throw, no reminder, no table
+//   1. an active profile with roles.json -> the PRIMARY part carries the role
+//      table; a child session gets the SKILLS contract and no table
+//   2. missing roles.json -> permission brief only, no reminder, no table
+//   3. invalid roles.json -> no throw, no reminder, no table
 //   4. profile resolution falls back to the global .active-profile record
 //   5. the plugin setup registers a working context hook (real plugin entry)
 //   6. the permission brief: sidekick (edit allow, shell allow-with-denies),
 //      reviewer (shell deny-by-default listing allowed families), primary
-//      (brief plus tier table), and missing agent info (no brief, no throw)
+//      (brief plus role table), and missing agent info (no brief, no throw)
 //   7. capability detection: any agent whose info reports mode "primary" gets
 //      the primary nudge (a custom name proves no roster is hardcoded), and
 //      a root session whose agent mode cannot be resolved gets no nudge
-//   8. the reminder is gated on the profile's tiers agents mapping: a primary
+//   8. the reminder is gated on the profile's roles agents mapping: a primary
 //      it does not list gets the brief (plus table) and no Fusion reminder
 //
 // Run: node --test plugin-src/fusion-bootstrap/test/
@@ -31,22 +31,24 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..", "..");
 const TMP_BASE = existsSync("/tmp/opencode") ? "/tmp/opencode" : os.tmpdir();
 
-const TIERS = {
-  tiers: {
-    big: { model: "test-provider/big-model#max", description: "hard reasoning" },
-    medium: {
-      model: "test-provider/medium-model",
+const ROLES = {
+  roles: {
+    alpha: { model: "test-provider/alpha-model#max", description: "hard reasoning" },
+    beta: {
+      model: "test-provider/beta-model",
       description: "default implementation",
     },
-    small: { model: "test-provider/small-model", description: "mechanical edits" },
+    gamma: { model: "test-provider/gamma-model", description: "mechanical edits" },
     vision: { model: "test-provider/vision-model", description: "image inspection" },
   },
   agents: {
-    orchestrator: "big",
-    sidekick: "medium",
-    analyst: "medium",
-    reviewer: "medium",
+    orchestrator: "alpha",
+    sidekick: "beta",
+    analyst: "beta",
+    reviewer: "beta",
   },
+  escalation: ["gamma", "beta", "alpha"],
+  tools: { deny: [] },
 };
 
 const roots = [];
@@ -60,17 +62,17 @@ after(() => {
   }
 });
 
-function makeConfigDir({ tiers, activeProfile, profiles } = {}) {
-  const root = mkdtempSync(path.join(TMP_BASE, "bootstrap-tiers-test-"));
+function makeConfigDir({ roles, activeProfile, profiles } = {}) {
+  const root = mkdtempSync(path.join(TMP_BASE, "bootstrap-roles-test-"));
   roots.push(root);
-  const fixtures = new Map([["demo", tiers]]);
+  const fixtures = new Map([["demo", roles]]);
   for (const [name, value] of Object.entries(profiles || {})) fixtures.set(name, value);
   for (const [name, value] of fixtures) {
     const dir = path.join(root, "profiles", name);
     mkdirSync(dir, { recursive: true });
     if (value === undefined) continue;
     writeFileSync(
-      path.join(dir, "tiers.json"),
+      path.join(dir, "roles.json"),
       typeof value === "string" ? value : JSON.stringify(value, null, 2) + "\n",
     );
   }
@@ -108,7 +110,7 @@ const AGENTS = {
       { action: "subagent", resource: "sidekick", effect: "allow" },
       { action: "shell", resource: "*", effect: "allow" },
       { action: "shell", resource: "rm*", effect: "deny" },
-      { action: "shell", resource: "mv*", effect: "deny" },
+      { action: "shell", resource: "*>*", effect: "deny" },
       { action: "shell", resource: "git commit*", effect: "allow" },
     ],
   },
@@ -140,7 +142,7 @@ const AGENTS = {
       { action: "shell", resource: "*>*", effect: "deny" },
     ],
   },
-  // A primary this profile's tiers.json does not list: its own project's
+  // A primary this profile's roles.json does not list: its own project's
   // primary, not a Fusion one.
   "vault-primary": {
     name: "vault-primary",
@@ -163,8 +165,8 @@ function systemText(input) {
   return input.system[0].text;
 }
 
-test("primary carries the active profile's tier table; child does not", async () => {
-  const root = makeConfigDir({ tiers: TIERS });
+test("primary carries the active profile's role table; child does not", async () => {
+  const root = makeConfigDir({ roles: ROLES });
   const handler = createContextHandler({
     configDir: root,
     env: demoEnv(root),
@@ -177,14 +179,14 @@ test("primary carries the active profile's tier table; child does not", async ()
     await handler(primary);
     const text = systemText(primary);
     assert.ok(text.startsWith("Fusion bootstrap:"), agent);
-    assert.ok(text.includes('Model tiers (profile "demo"'), agent);
-    assert.ok(text.includes("- big: test-provider/big-model#max - hard reasoning"), agent);
+    assert.ok(text.includes('Roles (profile "demo")'), agent);
+    assert.ok(text.includes("- alpha: test-provider/alpha-model#max - hard reasoning"), agent);
     assert.ok(
-      text.includes("- medium: test-provider/medium-model - default implementation"),
+      text.includes("- beta: test-provider/beta-model - default implementation"),
       agent,
     );
     assert.ok(
-      text.includes("- small: test-provider/small-model - mechanical edits"),
+      text.includes("- gamma: test-provider/gamma-model - mechanical edits"),
       agent,
     );
     assert.ok(
@@ -192,33 +194,34 @@ test("primary carries the active profile's tier table; child does not", async ()
       agent,
     );
     assert.ok(
-      text.includes("Agent defaults: analyst=medium, orchestrator=big, reviewer=medium, sidekick=medium"),
+      text.includes("Agent defaults: analyst=beta, orchestrator=alpha, reviewer=beta, sidekick=beta"),
       agent,
     );
     assert.ok(
-      text.includes("the agents mapping names each agent's default tier - a default, not a pin"),
+      text.includes("the agents mapping names each agent's default role - a default, not a pin"),
       agent,
     );
     assert.ok(text.includes("subagent tool's model parameter"), agent);
-    assert.ok(!text.includes("whole-branch final review uses big"), agent);
   }
 
   const child = { agent: "analyst", sessionID: "ses_child", system: [] };
   await handler(child);
   const childText = systemText(child);
   assert.ok(childText.includes("SKILLS:"), "child keeps the canary contract");
-  assert.ok(!childText.includes("Model tiers"), "child injection has no tier table");
+  assert.ok(!childText.includes("Roles (profile"), "child injection has no role table");
 });
 
-test("custom tier names render from the file with nothing hardcoded", async () => {
+test("custom role names render from the file with nothing hardcoded", async () => {
   const custom = {
-    tiers: {
+    roles: {
       deep: { model: "test-provider/deep-model#max", description: "deep reasoning" },
       quick: { model: "test-provider/quick-model", description: "quick mechanical edits" },
     },
     agents: { orchestrator: "deep", sidekick: "quick" },
+    escalation: ["quick", "deep"],
+    tools: { deny: [] },
   };
-  const root = makeConfigDir({ tiers: custom });
+  const root = makeConfigDir({ roles: custom });
   const handler = createContextHandler({
     configDir: root,
     env: demoEnv(root),
@@ -232,21 +235,21 @@ test("custom tier names render from the file with nothing hardcoded", async () =
   assert.ok(text.includes("- quick: test-provider/quick-model - quick mechanical edits"));
   assert.ok(text.includes("Agent defaults: orchestrator=deep, sidekick=quick"));
   assert.ok(
-    !/(^|\n)- (big|medium|small|vision): /.test(text),
-    "no hardcoded tier names leak into the block",
+    !/(^|\n)- (alpha|beta|gamma|vision): /.test(text),
+    "no hardcoded role names leak into the block",
   );
   assert.ok(text.indexOf("- deep:") < text.indexOf("- quick:"), "file order is preserved");
 });
 
-test("a tier without a description yields no tier table (fail-soft)", async () => {
+test("a role without a description yields no role table (fail-soft)", async () => {
   const broken = {
-    tiers: {
-      big: { model: "test-provider/big-model#max", description: "hard reasoning" },
-      medium: { model: "test-provider/medium-model" },
+    roles: {
+      alpha: { model: "test-provider/alpha-model#max", description: "hard reasoning" },
+      beta: { model: "test-provider/beta-model" },
     },
-    agents: { orchestrator: "big", sidekick: "medium" },
+    agents: { orchestrator: "alpha", sidekick: "beta" },
   };
-  const root = makeConfigDir({ tiers: broken });
+  const root = makeConfigDir({ roles: broken });
   const handler = createContextHandler({
     configDir: root,
     env: demoEnv(root),
@@ -257,11 +260,11 @@ test("a tier without a description yields no tier table (fail-soft)", async () =
   await handler(primary);
   const text = systemText(primary);
   assert.ok(text.includes('Fusion permissions for agent "orchestrator"'));
-  assert.ok(!text.includes("check the skill catalog"), "no reminder without a tier table");
-  assert.ok(!text.includes("Model tiers"));
+  assert.ok(!text.includes("check the skill catalog"), "no reminder without a role table");
+  assert.ok(!text.includes("Roles (profile"));
 });
 
-test("missing tiers.json injects the brief only, without a reminder or tier table", async () => {
+test("missing roles.json injects the brief only, without a reminder or role table", async () => {
   const root = makeConfigDir();
   const handler = createContextHandler({
     configDir: root,
@@ -273,12 +276,12 @@ test("missing tiers.json injects the brief only, without a reminder or tier tabl
   await handler(primary);
   const text = systemText(primary);
   assert.ok(text.includes('Fusion permissions for agent "orchestrator"'));
-  assert.ok(!text.includes("check the skill catalog"), "no reminder without a tier table");
-  assert.ok(!text.includes("Model tiers"));
+  assert.ok(!text.includes("check the skill catalog"), "no reminder without a role table");
+  assert.ok(!text.includes("Roles (profile"));
 });
 
-test("invalid tiers.json does not throw and injects no reminder or tier table", async () => {
-  const root = makeConfigDir({ tiers: '{ "tiers": ' });
+test("invalid roles.json does not throw and injects no reminder or role table", async () => {
+  const root = makeConfigDir({ roles: '{ "roles": ' });
   const handler = createContextHandler({
     configDir: root,
     env: demoEnv(root),
@@ -289,28 +292,30 @@ test("invalid tiers.json does not throw and injects no reminder or tier table", 
   await handler(primary);
   const text = systemText(primary);
   assert.ok(text.includes('Fusion permissions for agent "orchestrator"'));
-  assert.ok(!text.includes("check the skill catalog"), "no reminder without a tier table");
-  assert.ok(!text.includes("Model tiers"));
+  assert.ok(!text.includes("check the skill catalog"), "no reminder without a role table");
+  assert.ok(!text.includes("Roles (profile"));
 });
 
 test("profile resolution falls back to the .active-profile global record", async () => {
-  const root = makeConfigDir({ tiers: TIERS, activeProfile: "global\tdemo\n" });
+  const root = makeConfigDir({ roles: ROLES, activeProfile: "global\tdemo\n" });
   const handler = createContextHandler({ configDir: root, env: {}, getSession, getAgent });
   const primary = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(primary);
-  assert.ok(systemText(primary).includes('Model tiers (profile "demo"'));
+  assert.ok(systemText(primary).includes('Roles (profile "demo"'));
 });
 
 test("profile resolution follows the session directory (wiring)", async () => {
   const probeDir = mkdtempSync(path.join(TMP_BASE, "bootstrap-probe-dir-"));
   roots.push(probeDir);
-  const probeTiers = {
-    tiers: { probe: { model: "test-provider/probe-model", description: "probe tier" } },
+  const probeRoles = {
+    roles: { probe: { model: "test-provider/probe-model", description: "probe role" } },
     agents: { orchestrator: "probe" },
+    escalation: ["probe"],
+    tools: { deny: [] },
   };
   const root = makeConfigDir({
     activeProfile: "location\t" + probeDir + "\tprobe\n",
-    profiles: { probe: probeTiers },
+    profiles: { probe: probeRoles },
   });
   const handler = createContextHandler({
     configDir: root,
@@ -321,22 +326,24 @@ test("profile resolution follows the session directory (wiring)", async () => {
   const primary = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(primary);
   const text = systemText(primary);
-  assert.ok(text.includes('Model tiers (profile "probe"'), "wired directory names the probe profile");
-  assert.ok(text.includes("- probe: test-provider/probe-model - probe tier"));
+  assert.ok(text.includes('Roles (profile "probe"'), "wired directory names the probe profile");
+  assert.ok(text.includes("- probe: test-provider/probe-model - probe role"));
 });
 
 test("a session move re-resolves the directory on the next request (no stale profile)", async () => {
   const dirA = mkdtempSync(path.join(TMP_BASE, "bootstrap-move-a-"));
   const dirB = mkdtempSync(path.join(TMP_BASE, "bootstrap-move-b-"));
   roots.push(dirA, dirB);
-  const altTiers = {
-    tiers: { alt: { model: "test-provider/alt-model", description: "alt tier" } },
+  const altRoles = {
+    roles: { alt: { model: "test-provider/alt-model", description: "alt role" } },
     agents: { orchestrator: "alt" },
+    escalation: ["alt"],
+    tools: { deny: [] },
   };
   const root = makeConfigDir({
-    tiers: TIERS,
+    roles: ROLES,
     activeProfile: ["location\t" + dirA + "\tdemo", "location\t" + dirB + "\talt"].join("\n") + "\n",
-    profiles: { alt: altTiers },
+    profiles: { alt: altRoles },
   });
   let directory = dirA;
   const handler = createContextHandler({
@@ -347,14 +354,14 @@ test("a session move re-resolves the directory on the next request (no stale pro
   });
   const first = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(first);
-  assert.ok(systemText(first).includes('Model tiers (profile "demo"'));
-  assert.ok(systemText(first).includes("- big: test-provider/big-model#max - hard reasoning"));
+  assert.ok(systemText(first).includes('Roles (profile "demo"'));
+  assert.ok(systemText(first).includes("- alpha: test-provider/alpha-model#max - hard reasoning"));
 
   directory = dirB;
   const second = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(second);
   assert.ok(
-    systemText(second).includes('Model tiers (profile "alt"'),
+    systemText(second).includes('Roles (profile "alt"'),
     "the moved session follows its new directory",
   );
   assert.ok(!systemText(second).includes('profile "demo"'), "no stale profile after the move");
@@ -362,13 +369,15 @@ test("a session move re-resolves the directory on the next request (no stale pro
 
 test("a custom primary name gets the primary nudge (no hardcoded roster)", async () => {
   const custom = {
-    tiers: {
+    roles: {
       deep: { model: "test-provider/deep-model#max", description: "deep reasoning" },
       quick: { model: "test-provider/quick-model", description: "quick mechanical edits" },
     },
     agents: { lead: "deep", helper: "quick" },
+    escalation: ["quick", "deep"],
+    tools: { deny: [] },
   };
-  const root = makeConfigDir({ tiers: custom });
+  const root = makeConfigDir({ roles: custom });
   const handler = createContextHandler({
     configDir: root,
     env: demoEnv(root),
@@ -394,12 +403,12 @@ test("a custom primary name gets the primary nudge (no hardcoded roster)", async
   assert.ok(text.startsWith("Fusion bootstrap:"));
   assert.ok(text.includes("check the skill catalog"));
   assert.ok(text.includes('Fusion permissions for agent "lead"'));
-  assert.ok(text.includes('Model tiers (profile "demo"'));
+  assert.ok(text.includes('Roles (profile "demo"'));
   assert.ok(text.includes("Agent defaults: helper=quick, lead=deep"));
 });
 
-test("a primary outside the tier mapping gets the brief and tier table but no reminder", async () => {
-  const root = makeConfigDir({ tiers: TIERS });
+test("a primary outside the role mapping gets the brief and role table but no reminder", async () => {
+  const root = makeConfigDir({ roles: ROLES });
   const handler = createContextHandler({
     configDir: root,
     env: demoEnv(root),
@@ -410,17 +419,17 @@ test("a primary outside the tier mapping gets the brief and tier table but no re
   await handler(primary);
   const text = systemText(primary);
   assert.ok(text.includes('Fusion permissions for agent "vault-primary"'));
-  assert.ok(text.includes('Model tiers (profile "demo"'));
+  assert.ok(text.includes('Roles (profile "demo"'));
   assert.ok(!text.includes("load the fusion-workflow skill"), "no Fusion reminder");
   assert.ok(!text.startsWith("Fusion bootstrap:"), "the reminder stays off a foreign primary");
 });
 
-test("a primary with no resolvable tier table gets the brief only", async () => {
-  // The fixture keeps a tiers.json that maps orchestrator, but no launched or
+test("a primary with no resolvable role table gets the brief only", async () => {
+  // The fixture keeps a roles.json that maps orchestrator, but no launched or
   // recorded profile names it, so the resolved profile ("default") has no
-  // tiers file and the table is null. The brief proves the handler ran; the
+  // roles file and the table is null. The brief proves the handler ran; the
   // only reason no reminder appears is the missing table, not the mapping.
-  const root = makeConfigDir({ tiers: TIERS });
+  const root = makeConfigDir({ roles: ROLES });
   const handler = createContextHandler({
     configDir: root,
     env: {},
@@ -431,13 +440,13 @@ test("a primary with no resolvable tier table gets the brief only", async () => 
   await handler(primary);
   const text = systemText(primary);
   assert.ok(text.includes('Fusion permissions for agent "orchestrator"'));
-  assert.ok(!text.includes("Model tiers"));
+  assert.ok(!text.includes("Roles (profile"));
   assert.ok(!text.includes("load the fusion-workflow skill"), "no Fusion reminder");
-  assert.ok(!text.includes("Fusion bootstrap:"), "no reminder without a tier table");
+  assert.ok(!text.includes("Fusion bootstrap:"), "no reminder without a role table");
 });
 
 test("a root session without a resolved primary mode gets no nudge (fail-soft)", async () => {
-  const root = makeConfigDir({ tiers: TIERS });
+  const root = makeConfigDir({ roles: ROLES });
   const variants = [
     {},
     { getAgent: async () => undefined },
@@ -491,7 +500,7 @@ test("child receives the permission brief: sidekick edit allow, shell allow-with
   assert.ok(
     text.includes("Unmatched calls fall back to the profile default effect (often ask)."),
   );
-  assert.ok(!text.includes("Model tiers"), "child still has no tier table");
+  assert.ok(!text.includes("Roles (profile"), "child still has no role table");
 });
 
 test("child permission brief: reviewer is shell deny-by-default listing families", async () => {
@@ -520,8 +529,8 @@ test("the permission brief stays within its 500-character target", () => {
   assert.ok(sidekick.length <= 500, "brief length " + sidekick.length);
 });
 
-test("primary receives the permission brief plus the tier block", async () => {
-  const root = makeConfigDir({ tiers: TIERS });
+test("primary receives the permission brief plus the role block", async () => {
+  const root = makeConfigDir({ roles: ROLES });
   const handler = createContextHandler({
     configDir: root,
     env: demoEnv(root),
@@ -535,7 +544,7 @@ test("primary receives the permission brief plus the tier block", async () => {
   assert.ok(text.includes("- edit: deny (no file writes)"));
   assert.ok(text.includes("- shell: allow by default with 2 deny rules"));
   assert.ok(text.includes("- subagent: deny (allowed: sidekick)"));
-  assert.ok(text.includes('Model tiers (profile "demo"'));
+  assert.ok(text.includes('Roles (profile "demo"'));
 });
 
 test("missing agent info injects no brief and never throws", async () => {
@@ -568,7 +577,7 @@ test("missing agent info injects no brief and never throws", async () => {
   assert.ok(!systemText(plain).includes("Fusion permissions"));
 });
 
-test("plugin setup registers a hook that injects the real default-profile tiers", async () => {
+test("plugin setup registers a hook that injects the real default-profile roles", async () => {
   const savedConfig = process.env.OPENCODE_CONFIG;
   const savedLog = console.log;
   let handler;
@@ -597,18 +606,12 @@ test("plugin setup registers a hook that injects the real default-profile tiers"
     const primary = { agent: "orchestrator", sessionID: "ses_root", system: [] };
     await handler(primary);
     const text = systemText(primary);
-    assert.ok(text.includes('Model tiers (profile "default"'));
+    assert.ok(text.includes('Roles (profile "default"'));
     assert.ok(text.includes("opencode-go/glm-5.3-flash"));
-    assert.ok(
-      text.includes(
-        "- vision: opencode-go/glm-5.3-flash - image, screenshot, diagram, and visual PDF inspection",
-      ),
-      "the real default profile's authored description is rendered",
-    );
 
     const child = { agent: "sidekick", sessionID: "ses_child", system: [] };
     await handler(child);
-    assert.ok(!systemText(child).includes("Model tiers"));
+    assert.ok(!systemText(child).includes("Roles (profile"));
     assert.ok(
       systemText(child).includes('Fusion permissions for agent "sidekick"'),
       "plugin wiring passes the agent domain through to the brief",

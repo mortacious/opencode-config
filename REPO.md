@@ -1,9 +1,14 @@
 # REPO.md - development rules for this repository
 
+This directory is the user's personal OpenCode configuration (`~/.config/opencode/`), not an
+application: every file here loads at session start and shapes future sessions. The Fusion pattern
+in `AGENTS.md` is this repository's own composition - a project that ships its own agents and
+project config defines its own default primary and delegation rules.
+
 ## Layout
 
 - `opencode.jsonc` - main config: providers, per-agent models/variants, plugins list, MCP servers, `experimental.subagent_depth: 2`.
-- `agents/*.md` - agent definitions (frontmatter + prompt body). `orchestrator.md` is the PRIMARY main agent (the single entrypoint and `default_agent` in `opencode.jsonc`); its body is the system prompt fed to the main agent every session. The roster is three capability shells: `sidekick` (execution, visual work, commits), `analyst` (read-only generalist: exploration, research, planning, visual inspection, red-team), and `reviewer` (audit gate). The built-in `build`/`plan` primaries are disabled in `opencode.jsonc`. Editing these changes every future session. `analyst.md` is the read-only generalist; its model comes from the `agents.analyst` pin in `opencode.jsonc`, and its permissions grant the ddgs MCP tools and a deny-by-default shell.
+- `agents/*.md` - agent definitions (frontmatter + prompt body). `orchestrator.md` is the PRIMARY main agent (the single entrypoint and `default_agent` in `opencode.jsonc`); its body is the system prompt fed to the main agent every session. The roster is three capability shells: `sidekick` (execution, visual work, commits), `analyst` (read-only generalist: exploration, research, planning, visual inspection, red-team), and `reviewer` (audit gate). The built-in `build`/`plan` primaries are disabled in `opencode.jsonc`. Editing these changes every future session. `analyst.md` is the read-only generalist; its model comes from the `agents.analyst` pin in `opencode.jsonc`, and its permissions grant the ddgs MCP tools and a deny-by-default shell. `analyst` is not a picker entry: the orchestrator dispatches it as a read-only subagent.
 - `skills/<name>/SKILL.md` - skill definitions: `create-profile`, `fusion-brainstorming`, `fusion-code-review`, `fusion-commit`, `fusion-delegation-spec`, `fusion-plan-log`, `fusion-planning`, `fusion-research-methodology`, `fusion-sparring`, `fusion-workflow`, `plan-review`, `reflect`, `simplify`, `kernel`, `debugging`. The `fusion-*` skills carry the method knowledge and dispatch templates (including `templates/commit-task.md`, the guarded commit/push execution spec, and `templates/plan-task.md` / `templates/sparring-task.md` for analyst dispatches); agent bodies stay thin shells. `fusion-workflow` is the how-to map: entry points (orchestrator primary, read-only subagents), which skill to load when, and the delegation flow. `kernel` covers the session-scoped Python kernel and notebook export; `debugging` covers the `debugger` MCP server (launch, attach, breakpoints, inspection).
 - `commands/` - preferred custom command directory (slash commands). Add new command files under `commands/`.
 - `plugin-src/fusion-audit/` - local plugin package (deps installed via install.sh, registered as `./plugin-src/fusion-audit` in opencode.jsonc) holding the read-only observability plugin for the Fusion delegation tree. Logs subagent spawns and edit/task tool calls to OpenCode logs under service `fusion-audit`. It does NOT enforce who-does-what; permissions do that.
@@ -15,7 +20,7 @@
 - `plugin-src/subagent-cap/` - local plugin package (deps installed via install.sh, registered as an options object in opencode.jsonc) that caps concurrent subagent spawn-tool calls per resolved active profile: options `{max, profiles}` where `max: 0` (the base config value) is unlimited and `profiles["cheap-local"] = 3` caps that overlay; a blocked spawn throws `Tool.Error` with the running/cap counts and the profile name so the calling agent sees why. The counter is per server instance (another window's spawns bypass it).
 - `plugin-src/kernel/` - local plugin package (deps installed via install.sh, registered as `./plugin-src/kernel` in opencode.jsonc) holding the session-scoped Python kernel: the plugin exposes the `kernel` tool (one `code` cell per call, `timeout` 30 s default / 0 disables / max 3600, `reset` wipes state, `kernel` selects an absolute interpreter path or a kernelspec name with auto-discovery) and `kernel_export({path, title})` (nbformat 4.5, project-relative, `.ipynb` appended, full outputs and images, reset boundaries, 1000-cell and 2 MiB guards). `host.py` is the JSON-lines host that speaks Jupyter over `jupyter_client` with a private ephemeral kernelspec; `lib/` holds interpreter discovery, a per-session LRU host registry, the host client, the journal reader (`lib/journal.js`, which parses `meta.json` and `cells.jsonl`), and the panel helpers (`lib/panel.js`: live-record merge and journal-to-render descriptors); `rpc.js` defines the shared `kernel` RPC (method `cells`, events `cell`/`reset`) used by the server plugin and by `tui.tsx`, the `kernel` session panel opened with `/kernel` (syntax-highlighted cells, outputs, images, reset dividers, live updates). `lib/format.js` labels each executed cell's result text with `In[n]` (plus `Out[n]` on execute results) and leaves the source in the call input; with `cli.json`'s `session.verbosity` medium the expanded transcript call is the primary cell view while `/kernel` stays the optional full-session panel. It writes a per-session journal and meta plus the kernelspec under `$XDG_STATE_HOME/opencode/kernel` (or `~/.local/state/opencode/kernel/<sessionID>`), and the export-only path runs on a bare `python3` with a lazy `jupyter_client` import, reading only the journal and meta - no live host.
 - `plugin-src/progress/` - local plugin package (registered as `./plugin-src/progress` in opencode.jsonc). The server half (`index.ts`, `state.ts`, `rpc.ts`) exposes the `progress` tool and the `progress.list` RPC over the job state files written by `bin/opencode-progress` (state under `~/.local/state/opencode/progress`; running jobs plus the five most recently updated finished ones, with session/job filters). The TUI half (`tui.tsx`, exported as `./tui`) renders the `prompt.footer.status` line: the most recently updated running job with a `+N` count, or a 10-second done line, hidden when nothing runs. Tests live in `test/`.
-- `.plans/` (in target projects; never tracked, excluded via `.git/info/exclude`) - per-branch plan/notes document `<branch>.md`: approved plan steps, decisions, progress log, implemented features, open issues, final summary. This repo itself keeps its own plan logs under `.plans/` (archived ports live in `.plans/archive/`).
+- `.plans/` (in target projects; never tracked, excluded via `.git/info/exclude`) - per-branch plan/notes document `<branch>.md` per the `fusion-plan-log` skill: approved plan steps, decisions, progress log, implemented features, open issues, final summary. Live sections (`Plan`, `Open issues`, `Next step`) are rewritten by the primary; cumulative sections (`Decisions`, `Progress log`, `Implemented`) are append-only. This repo itself keeps its own plan logs under `.plans/` (archived ports live in `.plans/archive/`).
 - `cli.json` - TUI client settings only (theme, session, tabs, scroll); its `session` object carries the TUI's `image_preview` and `verbosity` settings. It has no `plugins` array: `opencode-dcp` auto-loads its TUI companion through its package `./tui` export, and the plugin plus its options live inline in `opencode.jsonc`'s `plugins` entry.
 - `package.json` - plugin-authoring deps `@opencode-ai/plugin` (v1) and `@opencode/plugin` (v2, used on the v2-port branch).
 - `profiles/` - profile overlays. Each subdir holds an authored `roles.json` (role entries of the form `{model, description}` plus the agent -> role mapping, the ordered `escalation` ladder, and `tools.deny`; role names are profile data, so any set is allowed) and a GENERATED `opencode.jsonc` that `scripts/roles-sync.mjs` expands from it; consumers (bootstrap injection, profile switcher, config validation) read the role names, order, descriptions, and escalation ladder from that file rather than hardcoding them. The shipped `roles.json` files also map the hidden `compaction` agent to the `tiny` role; the base config leaves it unset, so an unconfigured profile - and `default`, which mirrors the base pins - compacts with the session model. opencode deep-merges the overlay on top of the base config, and the `profile-switcher` plugin resolves and applies the active profile at startup (plain `opencode`; `OC_PROFILE=<name>` is a launch-only override), so edit `roles.json`, never the overlay; a hand-edited `roles.json` is synced on the next `./install.sh`, `opencode-profile add`, profile switch, or plain `opencode` launch (`OPENCODE_CONFIG` launches skip it). `default/` ships the `opencode-go/deepseek-v4.1-flash` models on every agent except the vision role (`opencode-go/glm-5.3-flash`); `cheap-local/` pins every agent to Amenable Thor 1/qwen38-flash-next (local internal-IP provider), ships its vision role with an empty model (unavailable: that model cannot see images), and denies the `counsel_*` tools; `nightsense/` uses the OpenRouter models. In-session switching (no restart) is handled by the `profile-switcher` plugin: it applies the model subset of an overlay as live agent transforms, keeps the per-directory records in `.active-profile` in sync with `bin/opencode-profile`, and surfaces a per-window `/profile` command + sidebar indicator in the TUI. Travel with the repo via `git pull`.
@@ -25,6 +30,44 @@
 - `scripts/` - maintenance scripts: `roles-sync.mjs` generates profile overlays from `roles.json` (`--check --all` reports drift), `validate-config.mjs` statically validates the config (17 checks, 0 failures expected), `check-opencode-version.sh` enforces the opencode >= 2.3.0 minimum (`--quiet` for install.sh), `check-runtime.sh` reports whether the kernel/debugger Python prerequisites (`ipykernel`, `jupyter_client`, `debugpy`) are present in the selected or a `--python`-named interpreter, and `scripts/test/` holds their `node:test` suites (`roles-sync.test.mjs` and `check-runtime.test.mjs`, the latter driving the runtime check against fake `npx`/Python shims on a temporary PATH). Run everything with `npm test`.
 - `README.md` - deployment recipe and secret-handling notes for cloning this config to a new machine.
 
+## Composition and agent definitions
+
+- Code never hardcodes the composition: plugins, scripts, and commands discover agents from
+  `agents/*.md` (mode and permission arrays), roles from `profiles/*/roles.json`, and skills from
+  `skills/`. New agent files, role entries, and skill directories are picked up automatically, and a
+  roster-name literal in code is a bug. Agent and skill names in this and other docs are
+  illustrative examples, not a registry.
+- The primary's `subagent` allowlist is `sidekick`, `analyst`, `reviewer`. The built-in `general`
+  subagent is excluded - do not route to it.
+- Permissions are V2 `permissions` arrays only, evaluated findLast (last matching rule wins): write
+  the most general rule first and the specific exceptions last, so a deny-list policy reads blanket
+  allow -> denies -> re-allows. Canonical action names are `read`, `edit`, `shell`, `subagent`,
+  `skill`, `webfetch`, `websearch`, `external_directory`, `execute`, and MCP tool ids such as
+  `ddgs_search_text`. Legacy names (`bash`, `task`, `write`, `apply_patch`) are silent no-ops
+  inside an array.
+- Frontmatter carries `description`, `mode`, and the V2 `permissions` array. `temperature`,
+  `mcps:`, `skills:`, and `model:` are unsupported fields on opencode 2.2.6 and must not
+  reappear.
+- Skills are advertised session-wide and filtered only by `skill` permission rules. An agent that
+  needs a method loads it with the `skill` tool; restrict exposure with `skill` rules if needed.
+
+## Roles and delegation
+
+- The orchestrator reads the role table from the bootstrap injection and chooses a role per
+  delegation. The `agents` mapping names each agent's default role - a default, not a pin: pick the
+  role by the task's difficulty, and when it differs from the target agent's mapped role (or from
+  the delegating agent's role for an unmapped agent), state the reason in the spec's Role section.
+- The chosen role's literal model id goes in the `subagent` call's `model` parameter. No skill or
+  plugin may hardcode a role name: a modality requirement such as image input is whatever a role's
+  description says. A role whose model is empty is unavailable: do not route work that needs that
+  modality to any model, and tell the user it is unavailable. Agent frontmatter never carries a
+  model.
+- Primaries follow up with a running or finished child through the built-in `subagent` tool: call it
+  again with that child's `sessionID` (plus `agent` and `description`). The follow-up is delivered
+  at the child's next step boundary and does not abort in-flight work; only direct children can be
+  followed up. Subagents report important mid-task discoveries with the `report` tool (kind
+  `note|question|blocker`), the durable inbox in `plugin-src/fusion-channel/`.
+
 ## Gitignore policy
 
 `.gitignore` ignores `node_modules` and `bun.lock`. Everything else - including `package.json`, `package-lock.json`, and `.gitignore` itself - is committed. This makes the config dir self-contained for multi-machine deployment: a fresh clone plus `./install.sh` (see `README.md`) installs the local plugin-authoring dependencies (`@opencode-ai/plugin`, `@opencode/plugin`) and checks the codegraph MCP dependency. Do not re-add `package.json` or `package-lock.json` to `.gitignore` - the deployment flow depends on them being tracked.
@@ -33,3 +76,10 @@
 
 - There is no build step for config. Verification: `node scripts/validate-config.mjs` (static checks, expect 17 checks / 0 failures), `node scripts/roles-sync.mjs --check --all` (profile overlays in sync), `npm test` (node:test suites for role sync, plugins, and scripts), then start a new OpenCode session (config and agent/skill definitions load at session start; some plugin changes need a restart).
 - `package.json` is committed (see Gitignore policy above). The dependencies are the plugin-authoring packages `@opencode-ai/plugin` (v1) and `@opencode/plugin` (v2); `./install.sh` runs `npm install` to populate `node_modules` for plugin authoring on each deployed machine.
+
+## DCP prune
+
+`prune` (the DCP tool) takes `{topic, content}` where `content` is an array of
+`{startId, endId, summary}` ranges - never a plain string. A summary carries a previously pruned
+block forward with a `(bN)` placeholder; the `mNNNN`/`bN` boundary ids are renumbered every
+dispatch, so ids copied from an earlier call throw - use the currently visible tags.

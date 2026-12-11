@@ -20,25 +20,32 @@ opencode exposes the tools as `web_search`, `web_fetch` and `web_status`.
 - Results are deduplicated by normalized URL and fused with reciprocal rank
   fusion, then capped at `maxResultsTotal`.
 - A provider in cooldown is skipped. A failure sets a cooldown (default 60
-  seconds, capped at 900); a rate limit uses the parsed Retry-After hint when
-  the provider supplied one.
+  seconds, capped at 900); a rate limit uses a numeric Retry-After hint when
+  the transport supplied one.
 
 ## Providers and config
 
 `web.json` is the provider registry (override with `WEB_CONFIG`).
 
 - `ddgs` is enabled (weight 2) and runs in-process `ddgs` metasearch.
-- `parallel` and `exa` entries exist but are disabled: they are not part of
-  the call path yet.
+- `parallel` (weight 2) and `exa` (weight 1) are remote MCP backends, enabled
+  only when their `web.json` entry sets `"enabled": true`; both are disabled
+  in the shipped file and both work keyless.
+- A remote provider reads an optional key from `apiKeyFile` (relative to the
+  repo root) or the `PARALLEL_API_KEY` / `EXA_API_KEY` environment variable,
+  which wins over the file.
+- Neither hosted schema has a date filter, so `recency` is ignored by the
+  remote providers.
 - Settings: `timeoutSeconds` (30), `cooldownSeconds` (`default` 60, `max`
   900), `maxQueriesPerCall` (6), `maxResultsTotal` (20), and a per-provider
   `dailySoftBudget` (`null` means no soft budget).
 
 ## Fetch
 
-`fetch` tries the enabled providers that set `supports_fetch`, currently
-the ddgs page extraction to markdown. Content is truncated at `max_chars` with
-a note. When no provider supports fetch, the tool returns `fetch_failed`.
+`fetch` tries the enabled providers that set `supports_fetch`: the ddgs page
+extraction to markdown or a remote backend's fetch tool, preferring the first
+enabled one. Content is truncated at `max_chars` with a note. When no provider
+supports fetch, the tool returns `fetch_failed`.
 
 ## State and privacy
 

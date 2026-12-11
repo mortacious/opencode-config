@@ -5,10 +5,12 @@ Tools:
   fetch(url, max_chars)
   status()
 
-This first slice ships the ddgs backend only. Parallel and Exa are present in
-web.json but disabled, so they are not part of the call path yet. Search
-queries and fetched URLs are never written to the shared state or the usage
-log.
+The pool ships the ddgs backend plus the remote Parallel and Exa MCP
+backends. The remotes are enabled only when their web.json entry sets
+"enabled": true, and both work keyless (an optional key comes from apiKeyFile
+or an environment variable). Fetch prefers the first enabled provider that
+supports it. Search queries and fetched URLs are never written to the shared
+state or the usage log.
 """
 
 from __future__ import annotations
@@ -35,8 +37,9 @@ if str(HERE) not in sys.path:
 
 from mcp.server.fastmcp import FastMCP
 
-from backends import ProviderError, SearchResult
+from backends import ExaBackend, ParallelBackend, ProviderError, SearchResult
 from backends.ddgs_backend import DdgsBackend
+from backends.mcp_client import read_api_key
 
 MCP_SERVER_NAME = "web"
 RRF_K = 60
@@ -356,11 +359,28 @@ class WebService:
     def _build_backends(self) -> dict:
         built = {}
         timeout = int(self.config.get("timeoutSeconds") or 30)
-        for name, spec in (self.config.get("providers") or {}).items():
+        providers = self.config.get("providers") or {}
+        for name, spec in providers.items():
             if not spec.get("enabled"):
                 continue
             if name == "ddgs":
                 built[name] = DdgsBackend(timeout=timeout)
+        parallel = providers.get("parallel")
+        if isinstance(parallel, dict) and parallel.get("enabled"):
+            built["parallel"] = ParallelBackend(
+                url=parallel.get("url"),
+                api_key=read_api_key(
+                    parallel.get("apiKeyFile"), "PARALLEL_API_KEY", REPO_DIR
+                ),
+                timeout=timeout,
+            )
+        exa = providers.get("exa")
+        if isinstance(exa, dict) and exa.get("enabled"):
+            built["exa"] = ExaBackend(
+                url=exa.get("url"),
+                api_key=read_api_key(exa.get("apiKeyFile"), "EXA_API_KEY", REPO_DIR),
+                timeout=timeout,
+            )
         return built
 
     def candidate_specs(self, restrict: list[str] | None = None) -> list[ProviderSpec]:
@@ -653,9 +673,10 @@ def reset_service_for_tests() -> None:
 mcp = FastMCP(
     "web",
     instructions=(
-        "Search the web through the ddgs pool with 2-4 differently angled queries in one "
-        "spread call; use wide only for hard or disputed questions. Then read the best "
-        "sources with webfetch or fetch. On all_providers_failed, report it and do not loop."
+        "Search the web through the pool (ddgs and, when enabled, Parallel or Exa) with "
+        "2-4 differently angled queries in one spread call; use wide only for hard or "
+        "disputed questions. Then read the best sources with webfetch or fetch. On "
+        "all_providers_failed, report it and do not loop."
     ),
 )
 

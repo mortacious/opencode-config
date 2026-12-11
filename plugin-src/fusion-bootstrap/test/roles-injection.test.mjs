@@ -1,8 +1,9 @@
 // fusion-bootstrap role-injection tests (fake-ctx harness).
 //
 // Coverage:
-//   1. an active profile with roles.json -> the PRIMARY part carries the role
-//      table; a child session gets the SKILLS contract and no table
+//   1. an active profile with roles.json -> the PRIMARY part carries the full
+//      role contract (rows, agent defaults, escalation ladder, rules); a child
+//      session gets the SKILLS contract and no contract
 //   2. missing roles.json -> permission brief only, no reminder, no table
 //   3. invalid roles.json -> no throw, no reminder, no table
 //   4. profile resolution falls back to the global .active-profile record
@@ -179,7 +180,7 @@ test("primary carries the active profile's role table; child does not", async ()
     await handler(primary);
     const text = systemText(primary);
     assert.ok(text.startsWith("Fusion bootstrap:"), agent);
-    assert.ok(text.includes('Roles (profile "demo")'), agent);
+    assert.ok(text.includes("Roles (profile demo):"), agent);
     assert.ok(text.includes("- alpha: test-provider/alpha-model#max - hard reasoning"), agent);
     assert.ok(
       text.includes("- beta: test-provider/beta-model - default implementation"),
@@ -194,14 +195,20 @@ test("primary carries the active profile's role table; child does not", async ()
       agent,
     );
     assert.ok(
-      text.includes("Agent defaults: analyst=beta, orchestrator=alpha, reviewer=beta, sidekick=beta"),
+      text.includes("Agent defaults: orchestrator=alpha, sidekick=beta, analyst=beta, reviewer=beta"),
       agent,
     );
     assert.ok(
-      text.includes("the agents mapping names each agent's default role - a default, not a pin"),
+      text.includes("Escalation ladder: gamma -> beta -> alpha"),
       agent,
     );
-    assert.ok(text.includes("subagent tool's model parameter"), agent);
+    assert.ok(
+      text.includes(
+        "Rules: pick a role per delegation; pass its literal model id as the subagent model; " +
+          "on a miss escalate one rung (skill fusion-delegation-spec).",
+      ),
+      agent,
+    );
   }
 
   const child = { agent: "analyst", sessionID: "ses_child", system: [] };
@@ -234,6 +241,7 @@ test("custom role names render from the file with nothing hardcoded", async () =
   assert.ok(text.includes("- deep: test-provider/deep-model#max - deep reasoning"));
   assert.ok(text.includes("- quick: test-provider/quick-model - quick mechanical edits"));
   assert.ok(text.includes("Agent defaults: orchestrator=deep, sidekick=quick"));
+  assert.ok(text.includes("Escalation ladder: quick -> deep"));
   assert.ok(
     !/(^|\n)- (alpha|beta|gamma|vision): /.test(text),
     "no hardcoded role names leak into the block",
@@ -241,15 +249,73 @@ test("custom role names render from the file with nothing hardcoded", async () =
   assert.ok(text.indexOf("- deep:") < text.indexOf("- quick:"), "file order is preserved");
 });
 
-test("a role without a description yields no role table (fail-soft)", async () => {
-  const broken = {
+test("the primary block renders the exact role contract shape and order", async () => {
+  const single = {
     roles: {
-      alpha: { model: "test-provider/alpha-model#max", description: "hard reasoning" },
-      beta: { model: "test-provider/beta-model" },
+      solo: { model: "test-provider/solo-model#max", description: "solo work" },
     },
-    agents: { orchestrator: "alpha", sidekick: "beta" },
+    agents: { orchestrator: "solo" },
+    escalation: ["solo"],
+    tools: { deny: [] },
   };
-  const root = makeConfigDir({ roles: broken });
+  const root = makeConfigDir({ roles: single });
+  const handler = createContextHandler({
+    configDir: root,
+    env: demoEnv(root),
+    getSession,
+    getAgent,
+  });
+  const primary = { agent: "orchestrator", sessionID: "ses_root", system: [] };
+  await handler(primary);
+  const expected = [
+    "Roles (profile demo):",
+    "- solo: test-provider/solo-model#max - solo work",
+    "Agent defaults: orchestrator=solo",
+    "Escalation ladder: solo",
+    "Rules: pick a role per delegation; pass its literal model id as the subagent model; " +
+      "on a miss escalate one rung (skill fusion-delegation-spec).",
+  ].join("\n");
+  assert.ok(systemText(primary).endsWith(expected), "contract text and order are exact");
+});
+
+test("an empty role model renders unavailable in the injected table", async () => {
+  const data = {
+    roles: {
+      alpha: { model: "test-provider/alpha-model", description: "hard reasoning" },
+      vision: { model: "", description: "image inspection" },
+    },
+    agents: { orchestrator: "alpha" },
+    escalation: ["alpha"],
+    tools: { deny: [] },
+  };
+  const root = makeConfigDir({ roles: data });
+  const handler = createContextHandler({
+    configDir: root,
+    env: demoEnv(root),
+    getSession,
+    getAgent,
+  });
+  const primary = { agent: "orchestrator", sessionID: "ses_root", system: [] };
+  await handler(primary);
+  assert.ok(
+    systemText(primary).includes("- vision: unavailable - image inspection"),
+    "an empty model is rendered, not dropped",
+  );
+});
+
+test("an overlong role table collapses and the block stays within 15 lines", async () => {
+  const roles = {};
+  for (let i = 1; i <= 20; i += 1) {
+    const name = "role" + String(i).padStart(2, "0");
+    roles[name] = { model: "test-provider/model-" + i, description: "role number " + i };
+  }
+  const many = {
+    roles,
+    agents: { orchestrator: "role01" },
+    escalation: ["role01"],
+    tools: { deny: [] },
+  };
+  const root = makeConfigDir({ roles: many });
   const handler = createContextHandler({
     configDir: root,
     env: demoEnv(root),
@@ -259,9 +325,36 @@ test("a role without a description yields no role table (fail-soft)", async () =
   const primary = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(primary);
   const text = systemText(primary);
-  assert.ok(text.includes('Fusion permissions for agent "orchestrator"'));
-  assert.ok(!text.includes("check the skill catalog"), "no reminder without a role table");
-  assert.ok(!text.includes("Roles (profile"));
+  const block = text.slice(text.indexOf("Roles (profile demo):"));
+  const lines = block.split("\n");
+  assert.ok(lines.length <= 15, "role contract length " + lines.length);
+  assert.ok(lines.includes("- ... 10 more"), "overflow marker counts the omitted roles");
+  assert.ok(!block.includes("role11:"), "roles past the cap are omitted");
+});
+
+test("a role without a description renders no description segment", async () => {
+  const sparse = {
+    roles: {
+      alpha: { model: "test-provider/alpha-model#max", description: "hard reasoning" },
+      beta: { model: "test-provider/beta-model" },
+    },
+    agents: { orchestrator: "alpha", sidekick: "beta" },
+    escalation: ["beta", "alpha"],
+    tools: { deny: [] },
+  };
+  const root = makeConfigDir({ roles: sparse });
+  const handler = createContextHandler({
+    configDir: root,
+    env: demoEnv(root),
+    getSession,
+    getAgent,
+  });
+  const primary = { agent: "orchestrator", sessionID: "ses_root", system: [] };
+  await handler(primary);
+  const text = systemText(primary);
+  assert.ok(text.includes('Roles (profile demo)'));
+  assert.ok(text.includes("- alpha: test-provider/alpha-model#max - hard reasoning"));
+  assert.ok(text.includes("\n- beta: test-provider/beta-model\n"), "no trailing segment");
 });
 
 test("missing roles.json injects the brief only, without a reminder or role table", async () => {
@@ -301,7 +394,7 @@ test("profile resolution falls back to the .active-profile global record", async
   const handler = createContextHandler({ configDir: root, env: {}, getSession, getAgent });
   const primary = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(primary);
-  assert.ok(systemText(primary).includes('Roles (profile "demo"'));
+  assert.ok(systemText(primary).includes('Roles (profile demo)'));
 });
 
 test("profile resolution follows the session directory (wiring)", async () => {
@@ -326,7 +419,7 @@ test("profile resolution follows the session directory (wiring)", async () => {
   const primary = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(primary);
   const text = systemText(primary);
-  assert.ok(text.includes('Roles (profile "probe"'), "wired directory names the probe profile");
+  assert.ok(text.includes('Roles (profile probe)'), "wired directory names the probe profile");
   assert.ok(text.includes("- probe: test-provider/probe-model - probe role"));
 });
 
@@ -354,17 +447,17 @@ test("a session move re-resolves the directory on the next request (no stale pro
   });
   const first = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(first);
-  assert.ok(systemText(first).includes('Roles (profile "demo"'));
+  assert.ok(systemText(first).includes('Roles (profile demo)'));
   assert.ok(systemText(first).includes("- alpha: test-provider/alpha-model#max - hard reasoning"));
 
   directory = dirB;
   const second = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(second);
   assert.ok(
-    systemText(second).includes('Roles (profile "alt"'),
+    systemText(second).includes('Roles (profile alt)'),
     "the moved session follows its new directory",
   );
-  assert.ok(!systemText(second).includes('profile "demo"'), "no stale profile after the move");
+  assert.ok(!systemText(second).includes("Roles (profile demo)"), "no stale profile after the move");
 });
 
 test("a custom primary name gets the primary nudge (no hardcoded roster)", async () => {
@@ -403,8 +496,8 @@ test("a custom primary name gets the primary nudge (no hardcoded roster)", async
   assert.ok(text.startsWith("Fusion bootstrap:"));
   assert.ok(text.includes("check the skill catalog"));
   assert.ok(text.includes('Fusion permissions for agent "lead"'));
-  assert.ok(text.includes('Roles (profile "demo"'));
-  assert.ok(text.includes("Agent defaults: helper=quick, lead=deep"));
+  assert.ok(text.includes('Roles (profile demo)'));
+  assert.ok(text.includes("Agent defaults: lead=deep, helper=quick"));
 });
 
 test("a primary outside the role mapping gets the brief and role table but no reminder", async () => {
@@ -419,7 +512,7 @@ test("a primary outside the role mapping gets the brief and role table but no re
   await handler(primary);
   const text = systemText(primary);
   assert.ok(text.includes('Fusion permissions for agent "vault-primary"'));
-  assert.ok(text.includes('Roles (profile "demo"'));
+  assert.ok(text.includes('Roles (profile demo)'));
   assert.ok(!text.includes("load the fusion-workflow skill"), "no Fusion reminder");
   assert.ok(!text.startsWith("Fusion bootstrap:"), "the reminder stays off a foreign primary");
 });
@@ -544,7 +637,7 @@ test("primary receives the permission brief plus the role block", async () => {
   assert.ok(text.includes("- edit: deny (no file writes)"));
   assert.ok(text.includes("- shell: allow by default with 2 deny rules"));
   assert.ok(text.includes("- subagent: deny (allowed: sidekick)"));
-  assert.ok(text.includes('Roles (profile "demo"'));
+  assert.ok(text.includes('Roles (profile demo)'));
 });
 
 test("missing agent info injects no brief and never throws", async () => {
@@ -606,7 +699,7 @@ test("plugin setup registers a hook that injects the real default-profile roles"
     const primary = { agent: "orchestrator", sessionID: "ses_root", system: [] };
     await handler(primary);
     const text = systemText(primary);
-    assert.ok(text.includes('Roles (profile "default"'));
+    assert.ok(text.includes('Roles (profile default)'));
     assert.ok(text.includes("opencode-go/glm-5.3-flash"));
 
     const child = { agent: "sidekick", sessionID: "ses_child", system: [] };

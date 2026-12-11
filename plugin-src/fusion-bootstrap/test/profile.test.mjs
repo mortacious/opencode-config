@@ -230,7 +230,7 @@ test("OC_PROFILE injects the named profile's role table", async () => {
   const input = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(input);
   const text = injectedText(input);
-  assert.ok(text.includes('Roles (profile "nightsense"'));
+  assert.ok(text.includes("Roles (profile nightsense)"));
   assert.ok(text.includes("- small: test-provider/oc-one-off - one-off role"));
 });
 
@@ -258,6 +258,6 @@ test("an invalid OC_PROFILE falls back to the usable global profile", async () =
   const input = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(input);
   const text = injectedText(input);
-  assert.ok(text.includes('Roles (profile "cheap-local"'));
+  assert.ok(text.includes("Roles (profile cheap-local)"));
   assert.ok(text.includes("- medium: test-provider/oc-fallback - fallback role"));
 });

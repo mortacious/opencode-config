@@ -45,8 +45,9 @@
 // without profiles/<name>/roles.json (the file this consumer needs) is skipped
 // as stale. Role loading is fail-soft: a missing or invalid roles.json simply
 // omits the block and never throws into the request. A role whose authored
-// model is empty is rendered as "unavailable" and the primary is told not to
-// route work that needs it to any model.
+// model is empty renders as "unavailable" and is never a valid mapping or
+// escalation target. The block renders roles, agent defaults, the escalation
+// ladder, and one rules line, capped at 15 lines.
 
 import fs from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -119,10 +120,13 @@ export function resolveActiveProfile(
 }
 
 // Reads profiles/<name>/roles.json fresh. Returns ordered rows
-// [{name, model, description}] plus the agent->role mapping, or null on any
-// miss (absent file, bad JSON, unexpected shape) - never throws. An empty
-// model is allowed and means the role is unavailable in this profile, unless
-// an agent maps to it (defensive: the generator and validator reject that).
+// [{name, model, description}] plus the agent->role mapping and the escalation
+// ladder, or null on any miss (absent file, bad JSON, unexpected shape) - never
+// throws. Key order is the file's order: roles, then agents, then escalation.
+// A description is optional (an absent one renders no description segment). An
+// empty model is allowed and means the role is unavailable in this profile,
+// unless an agent or the escalation ladder names it (the generator and
+// validator reject that).
 export function loadRoleTable(configDir, profile) {
   if (!isSafeProfileName(profile)) return null;
   let data;
@@ -135,19 +139,23 @@ export function loadRoleTable(configDir, profile) {
   }
   const roles = data && typeof data === "object" ? data.roles : null;
   const agents = data && typeof data === "object" ? data.agents : null;
+  const escalation = data && typeof data === "object" ? data.escalation : null;
   if (!roles || typeof roles !== "object" || Array.isArray(roles)) return null;
   if (!agents || typeof agents !== "object" || Array.isArray(agents)) return null;
+  if (!Array.isArray(escalation) || escalation.length === 0) return null;
   const entries = [];
   const models = new Map();
   for (const name of Object.keys(roles)) {
     const entry = roles[name];
     if (!entry || typeof entry !== "object" || Array.isArray(entry)) return null;
     if (typeof entry.model !== "string") return null;
-    if (typeof entry.description !== "string") return null;
+    let description = "";
+    if (entry.description !== undefined && entry.description !== null) {
+      if (typeof entry.description !== "string") return null;
+      description = entry.description.trim();
+      if (/[\r\n]/.test(description)) return null;
+    }
     const model = entry.model.trim();
-    const description = entry.description.trim();
-    if (description === "") return null;
-    if (/[\r\n]/.test(entry.description)) return null;
     entries.push({ name, model, description });
     models.set(name, model);
   }
@@ -160,40 +168,50 @@ export function loadRoleTable(configDir, profile) {
     mapping[name] = role;
   }
   if (Object.keys(mapping).length === 0) return null;
-  return { profile, entries, mapping };
+  for (const role of escalation) {
+    if (typeof role !== "string" || !models.has(role)) return null;
+    if (models.get(role) === "") return null;
+  }
+  return { profile, entries, mapping, escalation };
 }
 
-// Compact appended block: every authored role with its model and description,
-// every agent's default role, and the delegation policy. An empty model renders
-// as "unavailable" with one sentence telling the primary not to route work
-// there. Kept short because it rides every request.
+// The role contract rides every primary request, so the whole block is capped
+// at 15 lines: header, role rows, one optional overflow marker, then the agent
+// defaults, escalation ladder, and rules lines. The authored row cap is 12; the
+// total-line cap is the tighter bound once the three trailing lines are counted,
+// so an overlong table collapses into "- ... N more".
+export const MAX_ROLE_BLOCK_LINES = 15;
+const MAX_ROLE_ROWS = 12;
+const ROLE_BLOCK_TAIL_LINES = 3; // agent defaults, escalation ladder, rules
+
+const ROLE_RULES =
+  "Rules: pick a role per delegation; pass its literal model id as the subagent model; " +
+  "on a miss escalate one rung (skill fusion-delegation-spec).";
+
 export function formatRoleTable(table) {
   if (!table) return "";
-  const lines = ['Roles (profile "' + table.profile + '"):'];
-  let unavailable = false;
-  for (const entry of table.entries) {
-    if (entry.model === "") unavailable = true;
+  const lines = ["Roles (profile " + table.profile + "):"];
+  const rowBudget = MAX_ROLE_BLOCK_LINES - 1 - ROLE_BLOCK_TAIL_LINES;
+  const authored = table.entries.length;
+  let shown = Math.min(authored, MAX_ROLE_ROWS, rowBudget);
+  if (shown < authored) {
+    // The overflow marker occupies a row line of its own.
+    shown = Math.min(shown, rowBudget - 1);
+  }
+  for (const entry of table.entries.slice(0, shown)) {
     const model = entry.model === "" ? "unavailable" : entry.model;
-    lines.push("- " + entry.name + ": " + model + " - " + entry.description);
+    const description = entry.description === "" ? "" : " - " + entry.description;
+    lines.push("- " + entry.name + ": " + model + description);
   }
-  const defaults = Object.keys(table.mapping)
-    .sort()
-    .map((name) => name + "=" + table.mapping[name])
-    .join(", ");
-  lines.push("- Agent defaults: " + defaults);
-  if (unavailable) {
-    lines.push(
-      "A role marked unavailable has no model in this profile; do not route work " +
-        "that needs it to any model, and tell the user it is unavailable.",
-    );
-  }
+  if (shown < authored) lines.push("- ... " + (authored - shown) + " more");
   lines.push(
-    "Policy: the agents mapping names each agent's default role - a default, not a pin. " +
-      "Choose the role by the task's difficulty; when it differs from the target agent's " +
-      "mapped role (an unmapped agent defaults to the delegating agent's role), state the " +
-      "reason in the spec's Model tier section. Pass the chosen role's model id as the " +
-      "subagent tool's model parameter.",
+    "Agent defaults: " +
+      Object.keys(table.mapping)
+        .map((name) => name + "=" + table.mapping[name])
+        .join(", "),
   );
+  lines.push("Escalation ladder: " + table.escalation.join(" -> "));
+  lines.push(ROLE_RULES);
   return lines.join("\n");
 }
 

@@ -193,8 +193,10 @@ else
     fi
   fi
   # web pool MCP: the shared front door for ddgs, Parallel and Exa. It gets its
-  # own venv (.venv-web) because ddgs and this server target the mcp 2.x line,
-  # unlike counsel/dblp which stay on mcp 1.x. No login or API key is needed.
+  # own venv (.venv-web) because it installs its own pinned stack from
+  # mcp-servers/web/requirements.txt (mcp 1.x FastMCP plus bare ddgs), separate
+  # from the ddgs MCP server venv installed from the ddgs[mcp] extra. No login
+  # or API key is needed.
   # opencode.jsonc references it via {env:HOME}/.config/opencode/bin/mcp-web,
   # which execs .venv-web/bin/python on mcp-servers/web/server.py.
   if [ -d "$CONFIG_DIR/mcp-servers/web" ]; then

@@ -1,4 +1,5 @@
 #!/bin/sh
+# Web search pool MCP server (stdio). Uses the repo-local .venv-web.
 set -eu
-REPO=$(CDPATH= cd -- "$(dirname -- "$(readlink -f "$0")")/.." && pwd)
+REPO="$(CDPATH= cd -- "$(dirname -- "$(readlink -f "$0")")/.." && pwd)"
 exec "$REPO/.venv-web/bin/python" "$REPO/mcp-servers/web/server.py" "$@"

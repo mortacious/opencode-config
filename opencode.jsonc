@@ -137,11 +137,6 @@
         "type": "local",
         "command": ["{env:HOME}/.config/opencode/bin/mcp-counsel"],
         "disabled": false
-      },
-      "web": {
-        "type": "local",
-        "command": ["{env:HOME}/.config/opencode/bin/mcp-web"],
-        "disabled": false
       }
     }
   },

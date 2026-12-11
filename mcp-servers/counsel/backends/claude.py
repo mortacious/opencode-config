@@ -64,7 +64,7 @@ class ClaudeClient:
         except Exception:
             return False
 
-    def build_command(self, add_dirs: list[Path]) -> list[str]:
+    def build_command(self, add_dirs: list[Path], system_prompt: str | None = None) -> list[str]:
         settings = {"permissions": {"deny": list(self.deny_rules)}}
         command = [
             "claude",
@@ -90,7 +90,7 @@ class ClaudeClient:
                 "--settings",
                 json.dumps(settings, separators=(",", ":")),
                 "--append-system-prompt",
-                SYSTEM_PROMPT,
+                system_prompt or SYSTEM_PROMPT,
             ]
         )
         if self.auth == "api_key":
@@ -133,6 +133,7 @@ class ClaudeClient:
         add_dirs: list[Path],
         thinking: bool,
         stop_on_quota_warning: bool = False,
+        system_prompt: str | None = None,
     ) -> ClaudeResult:
         if not self.available():
             raise ResearchError("not_running", "the claude binary was not found in PATH")
@@ -153,7 +154,7 @@ class ClaudeClient:
         else:
             # subscription mode must use the CLI's own login, not a stray API key
             env.pop("ANTHROPIC_API_KEY", None)
-        command = self.build_command(add_dirs)
+        command = self.build_command(add_dirs, system_prompt)
         try:
             process = self._popen(
                 command,

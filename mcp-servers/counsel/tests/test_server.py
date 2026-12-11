@@ -1,5 +1,8 @@
 import json
+import os
+import tempfile
 import unittest
+from datetime import datetime
 from pathlib import Path
 from unittest import mock
 
@@ -261,6 +264,57 @@ class ServerTests(unittest.TestCase):
         text = service.research("q", backend="lumo", paths=[], attachments=[str(path)])
         self.assertIn("error: attachment_too_large", text)
         self.assertEqual(self.lumo.calls, [])
+
+    # -- system prompt ---------------------------------------------------
+
+    def test_system_prompt_reaches_backends(self):
+        prompt = "You are an advisor for a decision."
+        self.service.research("q", backend="lumo", paths=[], system_prompt=prompt)
+        self.assertEqual(self.lumo.calls[-1]["system_prompt"], prompt)
+        self.service.research("q", backend="claude", paths=[], system_prompt=prompt)
+        self.assertEqual(self.claude.calls[-1]["system_prompt"], prompt)
+        self.service.research_compare("q", paths=[], system_prompt=prompt)
+        self.assertEqual(self.lumo.calls[-1]["system_prompt"], prompt)
+        self.assertEqual(self.claude.calls[-1]["system_prompt"], prompt)
+        self.service.research("q", backend="lumo", paths=[])
+        self.assertIsNone(self.lumo.calls[-1]["system_prompt"])
+
+
+class NeedTests(unittest.TestCase):
+    def test_validate_need_requires_twenty_characters(self):
+        self.assertEqual(server.validate_need(None), "need_required")
+        self.assertEqual(server.validate_need(17), "need_required")
+        self.assertEqual(server.validate_need(""), "need_required")
+        self.assertEqual(server.validate_need("   "), "need_required")
+        self.assertEqual(server.validate_need("a" * 19), "need_required")
+        self.assertIsNone(server.validate_need("a" * 20))
+        self.assertIsNone(server.validate_need("  " + "a" * 20 + "  "))
+
+
+class ModeTests(unittest.TestCase):
+    def test_mode_prompt_uses_configured_strings(self):
+        config = {"modes": {"research": "research prompt", "advise": "advise prompt"}}
+        self.assertEqual(server.mode_prompt(config, "research"), "research prompt")
+        self.assertEqual(server.mode_prompt(config, "advise"), "advise prompt")
+        self.assertIsNone(server.mode_prompt(config, "unknown"))
+
+
+class UsageLogTests(unittest.TestCase):
+    def test_record_usage_appends_sanitized_json_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "nested" / "logs" / "usage.jsonl"
+            question = "what did I try and what knowledge am I missing"
+            with mock.patch.dict(os.environ, {"COUNSEL_USAGE_LOG": str(path)}):
+                server.record_usage("research", "lumo", question)
+            lines = path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(len(lines), 1)
+            entry = json.loads(lines[0])
+            self.assertEqual(set(entry), {"date", "mode", "backend", "need_length"})
+            self.assertEqual(entry["mode"], "research")
+            self.assertEqual(entry["backend"], "lumo")
+            self.assertEqual(entry["need_length"], len(question))
+            self.assertNotIn(question, lines[0])
+            self.assertIsNotNone(datetime.fromisoformat(entry["date"]).tzinfo)
 
 
 class WiringTests(unittest.TestCase):

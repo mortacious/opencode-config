@@ -26,7 +26,7 @@ import time
 import urllib.parse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -87,6 +87,49 @@ def _backend_enabled(config: dict, name: str) -> bool:
 
 def _capability(config: dict, backend: str, key: str) -> bool:
     return bool(((config.get("capabilities") or {}).get(backend) or {}).get(key))
+
+
+# ---------------------------------------------------------------------------
+# need, mode, and usage log
+
+USAGE_LOG_PATH = "~/.local/state/opencode/counsel/logs/usage.jsonl"
+NEED_MIN_CHARS = 20
+MODES = ("research", "advise")
+NEED_REQUIRED_DETAIL = "state what you tried and the missing knowledge (at least 20 characters)"
+
+
+def validate_need(need) -> str | None:
+    if not isinstance(need, str) or len(need.strip()) < NEED_MIN_CHARS:
+        return "need_required"
+    return None
+
+
+def mode_prompt(config: dict, mode: str) -> str | None:
+    if mode not in MODES:
+        return None
+    value = ((config or {}).get("modes") or {}).get(mode)
+    return value if isinstance(value, str) else None
+
+
+def usage_log_path() -> Path:
+    override = os.environ.get("COUNSEL_USAGE_LOG")
+    return Path(_expanded(override or USAGE_LOG_PATH))
+
+
+def record_usage(mode: str, backend: str, need) -> None:
+    try:
+        path = usage_log_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        entry = {
+            "date": datetime.now(timezone.utc).isoformat(),
+            "mode": mode,
+            "backend": backend,
+            "need_length": len(need.strip()) if isinstance(need, str) else 0,
+        }
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write(json.dumps(entry, ensure_ascii=True) + "\n")
+    except (OSError, TypeError, ValueError):
+        pass
 
 
 # ---------------------------------------------------------------------------
@@ -666,8 +709,9 @@ class ResearchService:
         self,
         user_text: str,
         thinking: bool,
+        system_prompt: str | None = None,
     ) -> BackendReply:
-        result = self.lumo.run(user_text, thinking)
+        result = self.lumo.run(user_text, thinking, system_prompt=system_prompt)
         return BackendReply(result.text, result.model, "unknown", False)
 
     def _call_claude(
@@ -677,6 +721,7 @@ class ResearchService:
         access: Access,
         thinking: bool,
         stop_on_quota_warning: bool,
+        system_prompt: str | None = None,
     ) -> BackendReply:
         result = self.claude.run(
             user_text,
@@ -684,6 +729,7 @@ class ResearchService:
             access.dirs,
             thinking,
             stop_on_quota_warning=stop_on_quota_warning,
+            system_prompt=system_prompt,
         )
         self.quota.record_events(result.rate_limit_events)
         quota_text, known, _ = self.quota.report(refresh=False)
@@ -720,10 +766,11 @@ class ResearchService:
         loaded: Attachments,
         thinking: bool,
         stop_on_quota_warning: bool,
+        system_prompt: str | None = None,
     ) -> BackendReply:
         if chosen == "lumo":
-            return self._call_lumo(user_text, thinking)
-        return self._call_claude(user_text, loaded, access, thinking, stop_on_quota_warning)
+            return self._call_lumo(user_text, thinking, system_prompt)
+        return self._call_claude(user_text, loaded, access, thinking, stop_on_quota_warning, system_prompt)
 
     # -- tools ----------------------------------------------------------
 
@@ -736,6 +783,7 @@ class ResearchService:
         attachments: list[str] | None = None,
         min_headroom_percent: int | None = None,
         stop_on_quota_warning: bool = False,
+        system_prompt: str | None = None,
     ) -> str:
         try:
             chosen, access, loaded, user_text = self._prepare(
@@ -745,7 +793,9 @@ class ResearchService:
                 low = self.quota.headroom_below(int(min_headroom_percent), refresh=True)
                 if low is not None:
                     raise ResearchError("quota_low", low)
-            reply = self._execute(chosen, user_text, access, loaded, thinking, stop_on_quota_warning)
+            reply = self._execute(
+                chosen, user_text, access, loaded, thinking, stop_on_quota_warning, system_prompt
+            )
             return format_answer(chosen, reply, thinking, loaded.summary())
         except ResearchError as exc:
             return error_block(backend if backend in ("lumo", "claude") else "lumo", exc.code, exc.detail)
@@ -758,6 +808,7 @@ class ResearchService:
         attachments: list[str] | None = None,
         min_headroom_percent: int | None = None,
         stop_on_quota_warning: bool = False,
+        system_prompt: str | None = None,
     ) -> str:
         try:
             if self._profile_denied("compare"):
@@ -784,7 +835,9 @@ class ResearchService:
                     if low is not None:
                         raise ResearchError("quota_low", low)
                 user_text = build_user_text(question, loaded, access)
-                reply = self._execute(name, user_text, access, loaded, thinking, stop_on_quota_warning)
+                reply = self._execute(
+                    name, user_text, access, loaded, thinking, stop_on_quota_warning, system_prompt
+                )
                 return format_answer(name, reply, thinking, loaded.summary()), ""
             except ResearchError as exc:
                 return error_block(name, exc.code, exc.detail), exc.code
@@ -960,6 +1013,8 @@ mcp = FastMCP(
 async def ask(
     question: str,
     backend: str,
+    need: str,
+    mode: str = "research",
     thinking: bool = True,
     paths: list[str] | None = None,
     attachments: list[str] | None = None,
@@ -967,10 +1022,19 @@ async def ask(
     stop_on_quota_warning: bool = False,
     ctx: Context | None = None,
 ) -> str:
-    """Ask the explicitly selected counsel backend one research question."""
+    """Last resort: use only when your own tools and the analyst could not answer; state what was tried in need.
+
+    Ask the explicitly selected counsel backend one research question.
+    """
     chosen = backend if backend in ("lumo", "claude") else "lumo"
     try:
+        if validate_need(need) == "need_required":
+            return error_block(chosen, "need_required", NEED_REQUIRED_DETAIL)
+        if mode not in MODES:
+            return error_block(chosen, "backend_error", "mode must be research or advise")
         service = get_service()
+        system_prompt = mode_prompt(service.config, mode)
+        record_usage(mode, chosen, need)
         service.set_workspace(await resolve_workspace(ctx))
         return await asyncio.to_thread(
             service.research,
@@ -981,6 +1045,7 @@ async def ask(
             attachments or [],
             min_headroom_percent,
             stop_on_quota_warning,
+            system_prompt,
         )
     except Exception as exc:
         return _tool_error(chosen, exc)
@@ -989,6 +1054,8 @@ async def ask(
 @mcp.tool()
 async def compare(
     question: str,
+    need: str,
+    mode: str = "research",
     thinking: bool = True,
     paths: list[str] | None = None,
     attachments: list[str] | None = None,
@@ -996,9 +1063,18 @@ async def compare(
     stop_on_quota_warning: bool = False,
     ctx: Context | None = None,
 ) -> str:
-    """Ask both enabled counsel backends and return two separated answers."""
+    """Last resort: use only when your own tools and the analyst could not answer; state what was tried in need.
+
+    Ask both enabled counsel backends and return two separated answers.
+    """
     try:
+        if validate_need(need) == "need_required":
+            return error_block("lumo", "need_required", NEED_REQUIRED_DETAIL)
+        if mode not in MODES:
+            return error_block("lumo", "backend_error", "mode must be research or advise")
         service = get_service()
+        system_prompt = mode_prompt(service.config, mode)
+        record_usage(mode, "compare", need)
         service.set_workspace(await resolve_workspace(ctx))
         return await asyncio.to_thread(
             service.research_compare,
@@ -1008,6 +1084,7 @@ async def compare(
             attachments or [],
             min_headroom_percent,
             stop_on_quota_warning,
+            system_prompt,
         )
     except Exception as exc:
         return _tool_error("lumo", exc)

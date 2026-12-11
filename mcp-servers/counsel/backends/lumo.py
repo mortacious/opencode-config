@@ -54,8 +54,8 @@ class LumoClient:
             return False
         return result.returncode == 0
 
-    def build_command(self, user_text: str, thinking: bool) -> list[str]:
-        prompt = f"{SYSTEM_PROMPT}\n\n{user_text}"
+    def build_command(self, user_text: str, thinking: bool, system_prompt: str | None = None) -> list[str]:
+        prompt = f"{system_prompt or SYSTEM_PROMPT}\n\n{user_text}"
         if len(prompt.encode("utf-8")) > MAX_PROMPT_BYTES:
             raise ResearchError(
                 "attachment_too_large",
@@ -84,10 +84,10 @@ class LumoClient:
             command.append("--reasoning")
         return command
 
-    def run(self, user_text: str, thinking: bool) -> LumoResult:
+    def run(self, user_text: str, thinking: bool, system_prompt: str | None = None) -> LumoResult:
         if not self.available():
             raise ResearchError("not_running", "the lumo binary was not found in PATH")
-        command = self.build_command(user_text, thinking)
+        command = self.build_command(user_text, thinking, system_prompt)
         try:
             self.cwd.mkdir(parents=True, exist_ok=True)
             os.chmod(self.cwd, 0o700)

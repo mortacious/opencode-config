@@ -66,8 +66,8 @@ class StubLumo:
         self._available = available
         self.calls: list[dict] = []
 
-    def run(self, user_text, thinking):
-        self.calls.append({"text": user_text, "thinking": thinking})
+    def run(self, user_text, thinking, system_prompt=None):
+        self.calls.append({"text": user_text, "thinking": thinking, "system_prompt": system_prompt})
         if self.error is not None:
             raise self.error
         return self.result
@@ -88,7 +88,7 @@ class StubClaude:
         self.calls: list[dict] = []
         self._available = True
 
-    def run(self, user_text, images, add_dirs, thinking, stop_on_quota_warning=False):
+    def run(self, user_text, images, add_dirs, thinking, stop_on_quota_warning=False, system_prompt=None):
         self.calls.append(
             {
                 "text": user_text,
@@ -96,6 +96,7 @@ class StubClaude:
                 "dirs": [str(path) for path in add_dirs],
                 "thinking": thinking,
                 "stop": stop_on_quota_warning,
+                "system_prompt": system_prompt,
             }
         )
         if self.error is not None:

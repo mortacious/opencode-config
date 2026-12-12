@@ -143,6 +143,37 @@ export function roleModelText(model: string | undefined): string {
   return trimmed === "" ? "unavailable" : trimmed;
 }
 
+// The model's informative tail without its provider segment: drop everything
+// up to and including the first "/" and keep the rest verbatim, so
+// "openrouter/deepseek/deepseek-v4.1-flash-1017#max" renders as
+// "deepseek/deepseek-v4.1-flash-1017#max". A model with no "/" is unchanged.
+export function shortModelLabel(model: string): string {
+  const trimmed = model.trim();
+  const slash = trimmed.indexOf("/");
+  return slash === -1 ? trimmed : trimmed.slice(slash + 1);
+}
+
+// Truncate a "<model>#<variant>" label so the trailing variant survives: the
+// variant is the model's informative tail, so it is worth more than the last
+// columns of the id. Falls back to a plain end truncation when the label has
+// no variant, or when the variant alone cannot fit the budget.
+function truncateKeepingVariant(label: string, max: number): string {
+  if (label.length <= max) return label;
+  const hash = label.lastIndexOf("#");
+  if (hash !== -1) {
+    const suffix = label.slice(hash);
+    if (suffix.length > 1 && suffix.length <= max) {
+      // The three reserved columns ARE the ellipsis appended below, so the id
+      // is sliced to its budget and marked once; calling truncate() here would
+      // append a second ellipsis.
+      const idBudget = max - 3 - suffix.length;
+      if (idBudget <= 0) return truncate(suffix, max);
+      return label.slice(0, hash).slice(0, idBudget) + "..." + suffix;
+    }
+  }
+  return truncate(label, max);
+}
+
 export interface RoleRowView {
   // Label after the "- " bullet, truncated so the whole row fits.
   role: string;
@@ -154,17 +185,18 @@ export interface RoleRowView {
 }
 
 // Build one "- <role>  <model>" row (and its optional description) for a
-// measured width. The sum of the two text segments never exceeds the usable
-// width: the role label is truncated first so an unavailable model still gets
-// a chance to render.
+// measured width. The model renders without its provider segment and keeps a
+// trailing "#variant" when it has to truncate. The sum of the two text
+// segments never exceeds the usable width: the role label is truncated first
+// so an unavailable model still gets a chance to render.
 export function roleRowView(
   entry: { role: string; model: string; description?: string },
   width: number
 ): RoleRowView {
   const usable = usableWidth(width);
   const role = truncate(entry.role, Math.max(0, usable - 4));
-  const model = truncate(
-    roleModelText(entry.model),
+  const model = truncateKeepingVariant(
+    shortModelLabel(roleModelText(entry.model)),
     Math.max(0, usable - 2 - role.length - 2)
   );
   const description =

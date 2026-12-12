@@ -64,12 +64,16 @@
 // it running) and splitRows() keeps it active.
 //
 // A second slot, "session.composer.top" (rendered in the main AND a child
-// session view), shows the open session's background job as one muted line:
-// "* shell: <cmd>", "* agent: <agent> - <desc>", "* image: <path>", or
-// "* job: <jobID>", with " +N" for the rest. It polls subagents.background
-// every 1000 ms, is capped at 80 columns, and renders nothing when the session
-// has no background work, the server half is not registered, or the call
-// fails (fail-soft).
+// session view), shows the open session's first background job as one muted
+// line: "* shell: <cmd>", "* agent: <agent> - <desc> [<model tail>]",
+// "* image: <path>", or "* job: <jobID>", with " +N" for the rest. A subagent
+// job carries its child's model id (plus "#variant") in brackets, re-read from
+// the session store every poll so the tail never goes stale, and clicking the
+// segment (or the whole line when exactly one job exists) opens that child
+// session. A blank spacer line separates the indicator from the composer. It
+// polls subagents.background every 1000 ms, is capped at 80 columns, and
+// renders nothing (spacer included) when the session has no background work,
+// the server half is not registered, or the call fails (fail-soft).
 //
 // A 2s poll calls the RPC for the row list every tick (the RPC pushes nothing,
 // so this is how a new child, a title change, or a status change reaches the
@@ -142,7 +146,11 @@ import {
   splitRows,
   viewportLines,
 } from "./rows.js";
-import { MAX_BACKGROUND_LENGTH, formatBackgroundLine } from "./footer.js";
+import {
+  MAX_BACKGROUND_LENGTH,
+  backgroundClickTarget,
+  backgroundSegments,
+} from "./footer.js";
 
 function errorText(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -972,14 +980,20 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
 // The background footer: one muted line above the composer in both the main
 // and a child session view (the session.composer.top slot), showing the
 // session's first still-running background job with a "+N" count of the
-// others. Polls subagents.background every 1000 ms; renders nothing when the
-// session has no background work, the server half is not registered, or the
-// call fails (fail-soft). The measured slot width caps the line, never above
-// MAX_BACKGROUND_LENGTH columns.
+// others. A subagent job also shows its child's model (short "#variant" tail)
+// and opens the child session on click; a blank spacer line keeps the text
+// clear of the composer. Polls subagents.background every 1000 ms; renders
+// nothing at all (no spacer) when the session has no background work, the
+// server half is not registered, or the call fails (fail-soft). The measured
+// slot width caps the line, never above MAX_BACKGROUND_LENGTH columns.
 function BackgroundFooter(props: { context: Plugin.Context; sessionID: string }) {
   const context = props.context;
   const rpc = context.client.rpc(Subagents);
   const [entries, setEntries] = createSignal<SubagentBackgroundEntry[]>([]);
+  // Child model refs for the subagent jobs on the line, keyed by child session
+  // id; re-read from the reactive data store on every poll so the tail never
+  // goes stale, and pruned when the job ends.
+  const [models, setModels] = createSignal<Map<string, ModelRef>>(new Map());
   const [width, setWidth] = createSignal(MAX_BACKGROUND_LENGTH);
   let refreshing = false;
   let rootBox: BoxRenderable | undefined;
@@ -1002,7 +1016,50 @@ function BackgroundFooter(props: { context: Plugin.Context; sessionID: string })
         { sessionID: props.sessionID },
         rpcOptions()
       )) as SubagentsBackgroundResult;
-      setEntries(Array.isArray(result?.entries) ? result.entries : []);
+      const next = Array.isArray(result?.entries) ? result.entries : [];
+      setEntries(next);
+      // Re-read every wanted child's model on every poll: the store read is
+      // cheap and synchronous, so the tail never goes stale while a job stays
+      // on the line. The map is replaced only when a child's id or variant
+      // actually changed; children that left the line are dropped.
+      const wanted = new Set<string>();
+      for (const entry of next) {
+        if (
+          entry.kind === "subagent" &&
+          typeof entry.childSessionID === "string" &&
+          entry.childSessionID
+        ) {
+          wanted.add(entry.childSessionID);
+        }
+      }
+      const nextModels = new Map<string, ModelRef>();
+      for (const id of wanted) {
+        try {
+          const model = context.data.session.get(id)?.model;
+          if (model && typeof model.id === "string" && model.id) {
+            nextModels.set(id, model);
+          }
+        } catch {
+          // a failed read leaves this child without a tail for one tick
+        }
+      }
+      setModels((prev) => {
+        let changed = nextModels.size !== prev.size;
+        if (!changed) {
+          for (const [id, model] of nextModels) {
+            const prior = prev.get(id);
+            if (
+              !prior ||
+              prior.id !== model.id ||
+              prior.variant !== model.variant
+            ) {
+              changed = true;
+              break;
+            }
+          }
+        }
+        return changed ? nextModels : prev;
+      });
     } catch {
       // No server half or a failed call: hide the line.
       setEntries([]);
@@ -1025,27 +1082,68 @@ function BackgroundFooter(props: { context: Plugin.Context; sessionID: string })
     onCleanup(() => clearInterval(timer));
   });
 
-  // The formatted line reacts to both the entries and the measured width, so
-  // a resize re-truncates without waiting for the next poll.
-  const line = createMemo(() => formatBackgroundLine(entries(), width()));
+  // Segments react to entries, width, and the model cache, so a resize or a
+  // late model lookup re-truncates without waiting for the next poll.
+  const segments = createMemo(() =>
+    backgroundSegments(entries(), width(), models())
+  );
+  // With exactly one subagent job the whole line opens its child; with several
+  // jobs only the first entry's own segment is clickable.
+  const singleTarget = createMemo(() => backgroundClickTarget(entries()));
+
+  function navigateTo(target: string): void {
+    try {
+      context.ui.router.navigate({ type: "session", sessionID: target });
+    } catch {
+      // navigation is best-effort
+    }
+  }
 
   return (
-    <Show when={line()}>
-      {(text) => (
+    <Show when={segments().length > 0}>
+      <box
+        flexDirection="column"
+        ref={(el) => {
+          rootBox = el;
+        }}
+        onSizeChange={function () {
+          const measured = this.width;
+          if (typeof measured === "number" && measured > 0) setWidth(measured);
+        }}
+      >
         <box
-          ref={(el) => {
-            rootBox = el;
-          }}
-          onSizeChange={function () {
-            const measured = this.width;
-            if (typeof measured === "number" && measured > 0) setWidth(measured);
-          }}
+          flexDirection="row"
+          onMouseDown={
+            singleTarget()
+              ? () => {
+                  const target = singleTarget();
+                  if (target) navigateTo(target);
+                }
+              : undefined
+          }
         >
-          <text fg={context.theme.text.muted} wrapMode="none" truncate>
-            {text()}
-          </text>
+          <For each={segments()}>
+            {(segment) => (
+              <box
+                onMouseDown={
+                  singleTarget()
+                    ? undefined
+                    : () => {
+                        const target = segment.target;
+                        if (target) navigateTo(target);
+                      }
+                }
+              >
+                <text fg={context.theme.text.muted} wrapMode="none" truncate>
+                  {segment.text}
+                </text>
+              </box>
+            )}
+          </For>
         </box>
-      )}
+        {/* Blank line between the indicator and the composer. */}
+        <box height={1} />
+      </box>
     </Show>
   );
 }

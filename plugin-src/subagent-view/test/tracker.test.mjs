@@ -689,9 +689,35 @@ test("background: labels fall back to ids when the human fields are missing", ()
   ]);
   assert.deepEqual(tracker.background("ses_hook"), [
     { kind: "shell", label: "sh_fallback", ownerSessionID: "ses_hook" },
-    { kind: "subagent", label: "ses_child", ownerSessionID: "ses_hook" },
+    {
+      kind: "subagent",
+      label: "ses_child",
+      ownerSessionID: "ses_hook",
+      childSessionID: "ses_child",
+    },
     { kind: "image", label: "/tmp/a.png", ownerSessionID: "ses_hook" },
     { kind: "codemode", label: "job_7", ownerSessionID: "ses_hook" },
+  ]);
+});
+
+test("background: a subagent entry keeps its child session id", () => {
+  const tracker = makeTracker();
+  tracker.noteBackground("ses_parent", [
+    {
+      kind: "subagent",
+      sessionID: "ses_parent",
+      childSessionID: "ses_child",
+      agent: "analyst",
+      description: "dig",
+    },
+  ]);
+  assert.deepEqual(tracker.background("ses_parent"), [
+    {
+      kind: "subagent",
+      label: "analyst - dig",
+      ownerSessionID: "ses_parent",
+      childSessionID: "ses_child",
+    },
   ]);
 });
 
@@ -711,10 +737,20 @@ test("background: a later report replaces the hook's earlier contribution", () =
   ]);
   assert.deepEqual(tracker.background("ses_a"), []);
   assert.deepEqual(tracker.background("ses_b"), [
-    { kind: "subagent", label: "analyst - dig", ownerSessionID: "ses_b" },
+    {
+      kind: "subagent",
+      label: "analyst - dig",
+      ownerSessionID: "ses_b",
+      childSessionID: "ses_c",
+    },
   ]);
   assert.deepEqual(tracker.background("ses_hook"), [
-    { kind: "subagent", label: "analyst - dig", ownerSessionID: "ses_b" },
+    {
+      kind: "subagent",
+      label: "analyst - dig",
+      ownerSessionID: "ses_b",
+      childSessionID: "ses_c",
+    },
   ]);
 });
 

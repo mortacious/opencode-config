@@ -43,6 +43,7 @@ import {
   descriptionsVisible,
   readRoleBundle,
   roleRowView,
+  shortModelLabel,
   sidebarTable,
   usableWidth,
 } from "../roles-view.ts";
@@ -335,6 +336,70 @@ test("the row formatter renders an empty model as unavailable", () => {
   assert.ok(line.length <= 36, line);
 });
 
+test("shortModelLabel drops only the leading provider segment", () => {
+  assert.equal(
+    shortModelLabel("opencode-go/deepseek-v4.1-flash#max"),
+    "deepseek-v4.1-flash#max"
+  );
+  assert.equal(
+    shortModelLabel("openrouter/deepseek/deepseek-v4.1-flash-1017#max"),
+    "deepseek/deepseek-v4.1-flash-1017#max"
+  );
+  assert.equal(shortModelLabel("glm-5.3-flash"), "glm-5.3-flash");
+});
+
+test("at width 37 the default row keeps the variant and drops the provider", () => {
+  const row = roleRowView(
+    { role: "default", model: "opencode-go/deepseek-v4.1-flash#max" },
+    37
+  );
+  const line = "- " + row.role + "  " + row.model;
+  assert.equal(line, "- default  deepseek-v4.1-flash#max");
+  assert.ok(line.endsWith("#max"), line);
+  assert.ok(!line.includes("opencode-go/"), line);
+  assert.ok(line.length <= usableWidth(37), line);
+});
+
+test("at width 37 an openrouter model keeps its namespace and variant", () => {
+  const row = roleRowView(
+    {
+      role: "task",
+      model: "openrouter/deepseek/deepseek-v4.1-flash-1017#max",
+    },
+    37
+  );
+  const line = "- " + row.role + "  " + row.model;
+  assert.ok(line.endsWith("#max"), line);
+  assert.ok(line.includes("deepseek/"), line);
+  assert.ok(!line.includes("openrouter/"), line);
+  assert.ok(line.length <= usableWidth(37), line);
+});
+
+test("at width 20 only the variant needs to fit", () => {
+  const model = "opencode-go/deepseek-v4.1-flash#max";
+  const row = roleRowView({ role: "default", model }, 20);
+  const line = "- " + row.role + "  " + row.model;
+  assert.equal(line, "- default  d...#max");
+  assert.ok(line.endsWith("#max"), line);
+  assert.ok(line.length <= usableWidth(20), line);
+
+  // No room for even one id character: the variant renders alone.
+  const bare = roleRowView({ role: "slowpoke", model }, 20);
+  const bareLine = "- " + bare.role + "  " + bare.model;
+  assert.equal(bareLine, "- slowpoke  #max");
+  assert.ok(bareLine.length <= usableWidth(20), bareLine);
+});
+
+test("a model without a variant renders unchanged", () => {
+  const row = roleRowView(
+    { role: "vision", model: "opencode-go/glm-5.3-flash" },
+    37
+  );
+  const line = "- " + row.role + "  " + row.model;
+  assert.equal(line, "- vision  glm-5.3-flash");
+  assert.ok(line.length <= usableWidth(37), line);
+});
+
 test("the table carries the escalation line and one line per agent group", () => {
   const root = makeRoot();
   writeRoles(root, "demo", VIEW_ROLES);
@@ -396,7 +461,7 @@ test("a profile without roles.json still feeds the agent->model rows", () => {
     table.rows.map((row) => row.role),
     ["agent-a", "agent-b"]
   );
-  assert.equal(table.rows[0].model, "test-provider/alpha-model");
+  assert.equal(table.rows[0].model, "alpha-model");
   assert.equal(table.rows[1].model, "unavailable");
   assert.equal(table.rows[0].description, undefined);
   assert.equal(table.escalation, undefined);
@@ -407,6 +472,23 @@ test("no formatted line exceeds the measured width", () => {
   const entry = {
     role: "a-very-long-role-name-that-needs-truncation",
     model: "test-provider/a-very-long-model-name",
+    description: "a description that is long enough to truncate at any width",
+  };
+  for (const width of [8, 20, 37, 60]) {
+    const usable = usableWidth(width);
+    const row = roleRowView(entry, width);
+    const line = "- " + row.role + "  " + row.model;
+    assert.ok(line.length <= usable, width + ": " + line);
+    if (row.description !== undefined) {
+      assert.ok(2 + row.description.length <= usable, width + ": description");
+    }
+  }
+});
+
+test("no formatted line exceeds the measured width with a variant model", () => {
+  const entry = {
+    role: "a-very-long-role-name-that-needs-truncation",
+    model: "opencode-go/deepseek-v4.1-flash#max",
     description: "a description that is long enough to truncate at any width",
   };
   for (const width of [8, 20, 37, 60]) {

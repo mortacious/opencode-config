@@ -94,6 +94,9 @@ export const Subagents = Rpc.define({
                 },
                 label: { type: "string" },
                 ownerSessionID: { type: "string" },
+                // Present for kind "subagent": the child session to open and
+                // whose model the footer shows.
+                childSessionID: { type: "string" },
               },
               required: ["kind", "label", "ownerSessionID"],
               additionalProperties: false,

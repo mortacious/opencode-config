@@ -18,7 +18,8 @@
 // execution flag alone, so a child waiting on a background job stays visible.
 // The runtime's experimental.idle session hook (2.3.2) feeds the waiting flag
 // through noteBackground(); each background entry is normalized to
-// { kind, label, ownerSessionID } and stored twice: as the latest list of the
+// { kind, label, ownerSessionID, childSessionID? } (the child session id is
+// kept for subagent jobs) and stored twice: as the latest list of the
 // hook session and per owning session (the entry's own sessionID when set,
 // else the hook session). The shell set stays event-fed.
 //
@@ -49,6 +50,9 @@ export interface SubagentBackgroundEntry {
   kind: SubagentBackgroundKind;
   label: string;
   ownerSessionID: string;
+  // The child session a subagent job belongs to; the footer opens it on click
+  // and looks up its model. Present only for kind "subagent".
+  childSessionID?: string;
 }
 
 export interface SubagentRow {
@@ -143,6 +147,7 @@ function normalizeBackgroundEntry(
   const ownerSessionID =
     typeof raw.sessionID === "string" && raw.sessionID ? raw.sessionID : hookSessionID;
   let label = "";
+  let childSessionID: string | undefined;
   if (kind === "shell") {
     if (typeof raw.command === "string" && raw.command) label = raw.command;
     else if (typeof raw.shellID === "string") label = raw.shellID;
@@ -151,12 +156,19 @@ function normalizeBackgroundEntry(
     const description = typeof raw.description === "string" ? raw.description : "";
     label = [agent, description].filter((part) => part.length > 0).join(" - ");
     if (!label && typeof raw.childSessionID === "string") label = raw.childSessionID;
+    // The child session id is the footer's click target and model lookup; the
+    // owner stays the reporting parent.
+    if (typeof raw.childSessionID === "string" && raw.childSessionID) {
+      childSessionID = raw.childSessionID;
+    }
   } else if (kind === "image") {
     if (typeof raw.path === "string") label = raw.path;
   } else if (typeof raw.jobID === "string") {
     label = raw.jobID;
   }
-  return { kind, label, ownerSessionID };
+  const entry: SubagentBackgroundEntry = { kind, label, ownerSessionID };
+  if (childSessionID) entry.childSessionID = childSessionID;
+  return entry;
 }
 
 // list() group order: running, then waiting, then idle.
@@ -491,11 +503,15 @@ export function createSubagentTracker(
     const source: ReadonlyArray<SubagentBackgroundEntry> | undefined =
       hook ?? ownerEntries.get(sessionID);
     if (!source) return [];
-    return source.map((entry) => ({
-      kind: entry.kind,
-      label: entry.label,
-      ownerSessionID: entry.ownerSessionID,
-    }));
+    return source.map((entry) => {
+      const view: SubagentBackgroundEntry = {
+        kind: entry.kind,
+        label: entry.label,
+        ownerSessionID: entry.ownerSessionID,
+      };
+      if (entry.childSessionID) view.childSessionID = entry.childSessionID;
+      return view;
+    });
   }
 
   function list(parentSessionID: string): SubagentRow[] {

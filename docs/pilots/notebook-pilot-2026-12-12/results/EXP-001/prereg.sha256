@@ -1,0 +1,6 @@
+# preregistration hashes recorded before any run
+captured_utc: 2026-12-12T20:02:38Z
+mtime: 2026-12-12 21:02:34.298936751 +0100 lab-notebook/experiments/EXP-001-sorted-latency.md
+mtime: 2026-12-12 21:02:34.419938350 +0100 scripts/exp-001-sort-latency.py
+defdad8d38d29075da8d4fc149b22290eee067b7582f9e69b478434306fded4a  lab-notebook/experiments/EXP-001-sorted-latency.md
+da46b7327e428775c67da126bed8b5384e5eeba83b475e78b5b3883b446cc8f1  scripts/exp-001-sort-latency.py

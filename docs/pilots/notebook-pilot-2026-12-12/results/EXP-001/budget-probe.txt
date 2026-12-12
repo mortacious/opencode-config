@@ -1,0 +1,16 @@
+config_dir=/home/figelbrink/.config/opencode
+config_loaded=true
+config_budgets={"lab-notebook/STATUS.md":40,"lab-notebook/QUESTIONS.md":80,"lab-notebook/PRIORITIES.md":30,"lab-notebook/CLAIMS.md":120,"lab-notebook/experiments/*.md":200,"lab-notebook/findings/*.md":120,"lab-notebook/plans/*.md":150,".plans/*.md":80}
+status_lines_actual=21
+actual_write_STATUS.md=pass
+actual_write_QUESTIONS.md=pass
+actual_write_PRIORITIES.md=pass
+actual_write_CLAIMS.md=pass
+actual_write_CHANGELOG.md=pass
+actual_write_experiments/README.md=pass
+actual_write_findings/README.md=pass
+actual_write_experiments/EXP-001-sorted-latency.md=pass
+normal_write_40_lines=null
+over_budget_41_lines=budget: lab-notebook/STATUS.md would have 41 lines (limit 40). Condense, move detail into the owning record, or archive (skill notebook-rules).
+over_long_line_201_chars=budget: lab-notebook/QUESTIONS.md line 1 has 201 characters (limit 200). Condense the line (skill notebook-rules).
+edit_to_41_lines=budget: lab-notebook/STATUS.md would have 41 lines (limit 40). Condense, move detail into the owning record, or archive (skill notebook-rules).

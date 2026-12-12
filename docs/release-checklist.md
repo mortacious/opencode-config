@@ -1,6 +1,6 @@
 # Release checklist: next/roles-notebook
 
-Branch `next/roles-notebook`, evidence snapshot at `861c18f`; branch tip `5e83c3b`; 44 commits since `6379449` (2026-12-11). Merge target: live `~/.config/opencode` on `main` at `6379449` plus the untracked `opencode-integration-plan.md`.
+Branch `next/roles-notebook`, evidence snapshot at `861c18f`; branch merged at `a599dc8` on 2026-12-12; 46 commits since `6379449` (2026-12-11). Live `~/.config/opencode` on `main` carries the merge plus the untracked `opencode-integration-plan.md`.
 
 Legend: `met` = evidence in this tree (file:line, sha, or command result); `partial` = code/test evidence but the live behavior is unverified; `unverified` = needs a live run; `n/a` = decision recorded.
 
@@ -21,7 +21,7 @@ Legend: `met` = evidence in this tree (file:line, sha, or command result); `part
 | O11 | Plan log has only Goal/Plan/Decisions/Open issues/Next step, <=80 lines, over-budget write refused | met | `.plans/next-roles-notebook.md` 6141 B / 57 lines (Goal:3, Plan:5, Decisions:20, Open issues:42, Next step:56); `notebook.json:13` (`.plans/*.md` 80); `plugin-src/notebook/test/budget.test.mjs`; pilot `results/EXP-001/budget-probe.txt` | none (O15 covers the live refusal) |
 | O12 | After prune/compaction, todos rebuild from `## Plan` only | partial | `agents/orchestrator.md:301` (create todos from `## Plan`), `:363` (tick then prune; the log survives pruning) | prune a multi-step run, then resume |
 | O13 | Vendored skill pinned; summary doc; validator exemption only vendored dirs; validator runs | met | `docs/third-party.md` pins `90d680724f08546988a07669e924b98766f64c1c`; `scripts/validate-config.mjs:143` `VENDORED_SKILL_DIRS`; `docs/notebook-skill-summary.md`; vendored run -> `Notebook structure valid (0 warning(s))` | none |
-| O14 | Pilot fresh orchestrator answers RQ without a tool call; no sidekick snapshot; no-lab project gets nothing; size <= cap | partial | `plugin-src/notebook/test/injection.test.mjs` (injectFor only, missing `lab-notebook/` no-op, cap never exceeded); pilot `/tmp/opencode/notebook-pilot` (`lab-notebook/STATUS.md` RQ1, `results/EXP-001/validate-strict.txt`); `notebook.json` maxInjectedTokens 2000 | live pilot question; decide whether to archive the /tmp pilot |
+| O14 | Pilot fresh orchestrator answers RQ without a tool call; no sidekick snapshot; no-lab project gets nothing; size <= cap | partial | `plugin-src/notebook/test/injection.test.mjs` (injectFor only, missing `lab-notebook/` no-op, cap never exceeded); archived pilot `docs/pilots/notebook-pilot-2026-12-12/` (`lab-notebook/STATUS.md` RQ1 median 9.895 ms over 5 reps, `results/EXP-001/run.json` sha256 `58333bf738644e219ad6b7d0c2c1efc864c128d224794ee7625bfed0683c72fc`, `results/EXP-001/validate-strict.txt` 0 warnings, `results/EXP-001/budget-probe.txt` refused a 41-line STATUS write and a 201-char line; the original /tmp run was lost to a restart and the pilot was re-run on 2026-12-12); `notebook.json` maxInjectedTokens 2000 | live pilot question against the archived pilot |
 | O15 | Over-budget STATUS write/edit refused; project override changes the limit | partial | `notebook.json` budgets (STATUS 40, line length 200); `plugin-src/notebook/test/budget.test.mjs`; pilot `budget-probe.txt`: 41-line STATUS refused (limit 40), 201-char QUESTIONS line refused (limit 200) | live 41-line write against STATUS.md |
 | O16 | Experiment: predictions committed before first run; background job; results hashes; worker touches no index | partial | `skills/notebook-rules/SKILL.md:55-78`; pilot `experiments/EXP-001-sorted-latency.md` raw run hash `a7571b2e77ffa0feca6be8e2547d96752ccec15389b5c46b74c0bf1983c00b29`; `results/EXP-001/prereg.sha256` captured 21:59:58Z, `run.json` 22:00:00Z; `files.txt` paths | run one experiment task end to end |
 | O17 | Question change: proposal, no change without OK, then one QUESTIONS plus one CHANGELOG edit | partial | `skills/notebook-rules/SKILL.md:47-53` | ask for a question change |
@@ -67,9 +67,12 @@ sidebar matches; a subagent's todowrite is denied.
 Start a multi-step task, prune the context, then continue. Expected: todos are rebuilt from `## Plan`
 only and work resumes without rereading records.
 ### O14 - notebook injection in the pilot
-Open a fresh orchestrator in `/tmp/opencode/notebook-pilot` and ask "What is the current research
-question?". Expected: answered without a tool call; a sidekick session gets no snapshot; injected size
-at most 2000 tokens. The pilot is under /tmp and ephemeral - decide whether to archive it under `docs/` or discard it.
+The pilot was re-run on 2026-12-12 and is archived at `docs/pilots/notebook-pilot-2026-12-12/`; the
+original `/tmp/opencode/notebook-pilot` copy was lost in a restart. Open a fresh orchestrator in the
+archived tree and ask "What is the current research question?". Expected: answered without a tool call;
+a sidekick session gets no snapshot; injected size at most 2000 tokens. The re-run recorded RQ1 median
+9.895 ms (5 reps, `run.json` sha256 `58333bf7...`), `validate-notebook.py --strict` 0 warnings, and a
+budget guard that refused a 41-line STATUS write and a 201-char line.
 ### O15 - live over-budget refusal
 From a live session, write 41 lines to `lab-notebook/STATUS.md`. Expected: refusal with
 `budget: lab-notebook/STATUS.md would have 41 lines (limit 40)`; a project override that raises the

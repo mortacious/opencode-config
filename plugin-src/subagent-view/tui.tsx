@@ -10,10 +10,12 @@
 //
 // Data access:
 //   - context.client.rpc(Subagents).list({ parentSessionID }, rpcOptions()) is
-//     the row source: the tracked direct children of the open session, with
-//     agent, title, status ("running" | "idle") and startedAt. The server half
-//     is the single source of truth; this plugin never scans the session store
-//     and never reads per-row status from the session store.
+//     the tracked-row source: the server's direct children of the root, with
+//     agent, title, status ("running" | "waiting" | "idle") and startedAt.
+//     The reactive session store's session.list() adds the root's full
+//     descendant tree (grandchildren), and session.status() promotes a stale
+//     tracked idle row to running; a failed store read falls back to the
+//     tracked rows alone.
 //   - context.data.location.model.list() gives ModelInfo; a row's model label
 //     is resolved by matching ModelInfo.providerID + ModelInfo.id against the
 //     SessionInfo.model fetched per row (the same providerID + id match the
@@ -49,12 +51,13 @@
 // sidebar.content slot is 37 columns in v2.3.2 (42 minus the 2+2 padding, plus
 // the inner paddingRight 1) and carries no width prop, so the root box's ref
 // reads its layout-resolved width and onSizeChange keeps that measurement
-// current. Titles come from the RPC row's title only - no transcript fetch.
+// current. Titles come from the RPC row or the session store - no transcript fetch.
 //
 // In a child session view the open session has a parent: the panel lists the
-// ROOT's children (its siblings) instead of the child's own, and marks the
-// open session's row with a leading ">" (its agent name is already bold). A
-// failed root lookup falls back to the open session id.
+// ROOT's descendants (the child's siblings and their children) instead of the
+// child's own, and marks the open session's row with a leading ">" (its agent
+// name is already bold). A failed root lookup falls back to the open session
+// id.
 //
 // Ask reads happen on every row-list refresh (the reactive data store, not the
 // session store): the first pending permission request on a child makes
@@ -142,9 +145,11 @@ import {
 import {
   applyAsks,
   contentLines,
+  descendantRows,
   pastLabel,
   splitRows,
   viewportLines,
+  type DescendantSession,
 } from "./rows.js";
 import {
   MAX_BACKGROUND_LENGTH,
@@ -269,6 +274,29 @@ type LiveUsage = {
 // line 2 shows for a waiting row.
 type SectionRow = SubagentRow & { readonly reason?: string };
 
+// Map one session-store record to the descendant merge's input. time.created
+// seeds startedAt; time.updated seeds a synthesized past row's finishedAt so
+// its finish order stays stable (tracked rows keep the tracker's exact stamp).
+function descendantSession(info: SessionInfo): DescendantSession {
+  const time = info.time;
+  const created =
+    time && typeof time.created === "number" && Number.isFinite(time.created)
+      ? new Date(time.created).toISOString()
+      : undefined;
+  const updated =
+    time && typeof time.updated === "number" && Number.isFinite(time.updated)
+      ? time.updated
+      : undefined;
+  return {
+    sessionID: info.id,
+    parentID: typeof info.parentID === "string" ? info.parentID : undefined,
+    agent: typeof info.agent === "string" ? info.agent : undefined,
+    title: typeof info.title === "string" ? info.title : undefined,
+    startedAt: created,
+    finishedAt: updated,
+  };
+}
+
 function SubagentsSection(props: { context: Plugin.Context; sessionID: string }) {
   const context = props.context;
   const rpc = context.client.rpc(Subagents);
@@ -292,9 +320,9 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
   const [view, updateView] = context.storage.store("view", {
     initial: { open: true, showPast: false },
   });
-  // Tracked child rows from the subagents.list RPC (the server half is the
-  // single source; this plugin never scans the session store). Refreshed on
-  // mount and by the 2s poll below.
+  // Rows merged from the subagents.list RPC and the session store's descendant
+  // tree (the store adds grandchildren and reconciles live running status).
+  // Refreshed on mount and by the 2s poll below.
   const [rows, setRows] = createSignal<SubagentRow[]>([]);
   // Pending permission/form ask reasons per child, read from the reactive data
   // store after each row-list refresh. applyAsks() overlays them as "waiting";
@@ -510,24 +538,58 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     return undefined;
   }
 
-  // Fetch the row list from the server half, then overlay each child's pending
-  // permission/form asks. A failure keeps the previous rows and reasons; the
-  // next tick retries.
+  // Fetch the server's tracked rows, merge in every descendant of the root
+  // from the reactive session store, then overlay each row's pending
+  // permission/form ask. The server tracks only direct children:
+  // session.list() adds grandchildren and sessions a plugin reload reseeded
+  // as idle, and session.status() promotes a tracked idle row that is
+  // actually running. Every store read is fail-soft - a failed list/status
+  // falls back to the tracked rows and the next tick retries.
   async function refreshRows(): Promise<void> {
     try {
+      const rootSessionID = listParentID();
       const result = (await rpc.list(
-        { parentSessionID: listParentID() },
+        { parentSessionID: rootSessionID },
         rpcOptions()
       )) as SubagentsListResult;
-      if (Array.isArray(result?.subagents)) {
-        setRows(result.subagents);
-        const reasons = new Map<string, string>();
-        for (const row of result.subagents) {
-          const reason = askReasonFor(row.sessionID);
-          if (reason) reasons.set(row.sessionID, reason);
+      if (!Array.isArray(result?.subagents)) return;
+      const candidates = new Set<string>();
+      for (const row of result.subagents) candidates.add(row.sessionID);
+      let sessions: DescendantSession[] | undefined;
+      try {
+        const list = context.data.session.list();
+        if (Array.isArray(list)) {
+          sessions = [];
+          for (const info of list) {
+            const record = descendantSession(info);
+            sessions.push(record);
+            candidates.add(record.sessionID);
+          }
         }
-        setAskReasons(reasons);
+      } catch {
+        // keep the tracked rows only
       }
+      const statuses = new Map<string, "idle" | "running">();
+      for (const id of candidates) {
+        try {
+          statuses.set(id, context.data.session.status(id));
+        } catch {
+          // no live status; the row keeps its tracked status
+        }
+      }
+      const next = descendantRows(
+        sessions,
+        rootSessionID,
+        result.subagents,
+        statuses
+      );
+      setRows(next);
+      const reasons = new Map<string, string>();
+      for (const row of next) {
+        const reason = askReasonFor(row.sessionID);
+        if (reason) reasons.set(row.sessionID, reason);
+      }
+      setAskReasons(reasons);
     } catch {
       // keep the previous rows
     }
@@ -688,9 +750,9 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     });
   });
 
-  // Child rows from the subagents.list RPC (the server half orders them
-  // running first, then by start time), with each child's pending
-  // permission/form ask overlaid as a waiting status and its reason.
+  // Merged descendant rows (active by start time descending, then past by
+  // finish time descending), with each row's pending permission/form ask
+  // overlaid as a waiting status and its reason.
   const children = createMemo<SectionRow[]>(() =>
     applyAsks(rows(), askReasons())
   );

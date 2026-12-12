@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import {
   applyAsks,
   contentLines,
+  descendantRows,
   pastLabel,
   splitRows,
   viewportLines,
@@ -16,6 +17,14 @@ import {
 
 function row(id, status) {
   return { sessionID: id, title: id, status };
+}
+
+function trackedRow(id, status, startedAt, extra = {}) {
+  return { sessionID: id, agent: id, title: id, status, startedAt, ...extra };
+}
+
+function sessionRecord(id, parentID, startedAt, extra = {}) {
+  return { sessionID: id, parentID, startedAt, ...extra };
 }
 
 test("splitRows: running and waiting are active, idle is past", () => {
@@ -218,4 +227,223 @@ test("applyAsks: does not mutate the input rows", () => {
   assert.equal(rows[0].status, "running");
   assert.equal(Object.prototype.hasOwnProperty.call(rows[0], "reason"), false);
   assert.notEqual(out[0], rows[0]);
+});
+
+test("descendantRows: includes grandchildren of the root", () => {
+  const sessions = [
+    sessionRecord("ses_a", "P", "1970-01-01T00:00:02.000Z", {
+      agent: "analyst",
+      title: "alpha",
+    }),
+    sessionRecord("ses_b", "ses_a", "1970-01-01T00:00:03.000Z", {
+      agent: "reviewer",
+      title: "beta",
+    }),
+    sessionRecord("ses_c", "Q", "1970-01-01T00:00:04.000Z"),
+  ];
+  const rows = descendantRows(sessions, "P", []);
+  assert.deepEqual(
+    rows.map((r) => r.sessionID),
+    ["ses_a", "ses_b"]
+  );
+  assert.deepEqual(rows[1], {
+    sessionID: "ses_b",
+    agent: "reviewer",
+    title: "beta",
+    status: "idle",
+    startedAt: "1970-01-01T00:00:03.000Z",
+  });
+});
+
+test("descendantRows: a tracked row and a synthesized descendant do not duplicate", () => {
+  const sessions = [
+    sessionRecord("ses_a", "P", "1970-01-01T00:00:02.000Z"),
+    sessionRecord("ses_b", "ses_a", "1970-01-01T00:00:03.000Z"),
+  ];
+  const tracked = [trackedRow("ses_a", "running", "1970-01-01T00:00:02.000Z")];
+  const rows = descendantRows(sessions, "P", tracked, new Map());
+  assert.equal(rows.length, 2);
+  assert.equal(rows.filter((r) => r.sessionID === "ses_a").length, 1);
+  assert.equal(rows.find((r) => r.sessionID === "ses_a").status, "running");
+  assert.equal(rows.find((r) => r.sessionID === "ses_b").status, "idle");
+});
+
+test("descendantRows: promotes a tracked idle row when the live status is running", () => {
+  const tracked = [trackedRow("ses_a", "idle", "1970-01-01T00:00:02.000Z")];
+  const rows = descendantRows(
+    undefined,
+    "P",
+    tracked,
+    new Map([["ses_a", "running"]])
+  );
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].status, "running");
+});
+
+test("descendantRows: never demotes a running row and keeps a finished row past", () => {
+  const tracked = [
+    trackedRow("ses_run", "running", "1970-01-01T00:00:01.000Z"),
+    trackedRow("ses_done", "idle", "1970-01-01T00:00:02.000Z", {
+      finishedAt: 1000,
+    }),
+  ];
+  const rows = descendantRows(
+    undefined,
+    "P",
+    tracked,
+    new Map([
+      ["ses_run", "idle"],
+      ["ses_done", "running"],
+    ])
+  );
+  assert.equal(rows.find((r) => r.sessionID === "ses_run").status, "running");
+  assert.equal(rows.find((r) => r.sessionID === "ses_done").status, "idle");
+});
+
+test("descendantRows: active by start desc, then past by finish desc, id tiebreak", () => {
+  const sessions = [
+    sessionRecord("ses_s1", "P", "1970-01-01T00:00:01.000Z"),
+    sessionRecord("ses_s2", "P", "1970-01-01T00:00:03.000Z"),
+    sessionRecord("ses_s3", "P", "1970-01-01T00:00:02.000Z"),
+    sessionRecord("ses_p1", "P", "1970-01-01T00:00:01.000Z", { finishedAt: 1000 }),
+    sessionRecord("ses_p2", "P", "1970-01-01T00:00:02.000Z", { finishedAt: 2000 }),
+  ];
+  const rows = descendantRows(
+    sessions,
+    "P",
+    [],
+    new Map([
+      ["ses_s1", "running"],
+      ["ses_s2", "running"],
+    ])
+  );
+  assert.deepEqual(
+    rows.map((r) => r.sessionID),
+    ["ses_s2", "ses_s1", "ses_p2", "ses_p1", "ses_s3"]
+  );
+});
+
+test("descendantRows: equal times break ties by sessionID ascending", () => {
+  const sessions = [
+    sessionRecord("ses_d", "P", "1970-01-01T00:00:02.000Z", { finishedAt: 1000 }),
+    sessionRecord("ses_c", "P", "1970-01-01T00:00:02.000Z", { finishedAt: 500 }),
+    sessionRecord("ses_b", "P", "1970-01-01T00:00:01.000Z", { finishedAt: 2000 }),
+    sessionRecord("ses_a", "P", "1970-01-01T00:00:01.000Z", { finishedAt: 1500 }),
+  ];
+  // Active rows sharing startedAt sort by sessionID ascending.
+  const active = descendantRows(
+    sessions,
+    "P",
+    [],
+    new Map([
+      ["ses_d", "running"],
+      ["ses_c", "running"],
+      ["ses_b", "running"],
+      ["ses_a", "running"],
+    ])
+  );
+  assert.deepEqual(
+    active.map((r) => r.sessionID),
+    ["ses_c", "ses_d", "ses_a", "ses_b"]
+  );
+  // Past rows sharing finishedAt sort by sessionID ascending.
+  const past = descendantRows(
+    sessions,
+    "P",
+    [],
+    new Map([
+      ["ses_d", "idle"],
+      ["ses_c", "idle"],
+      ["ses_b", "idle"],
+      ["ses_a", "idle"],
+    ])
+  );
+  assert.deepEqual(
+    past.map((r) => r.sessionID),
+    ["ses_b", "ses_a", "ses_d", "ses_c"]
+  );
+});
+
+test("descendantRows: a cycle back to the root terminates without including the root", () => {
+  // R is the root; A is its child, B is A's child, and R's own record points
+  // back at B, so the parent chain R -> A -> B -> R is a cycle.
+  const sessions = [
+    sessionRecord("ses_a", "R", "1970-01-01T00:00:01.000Z"),
+    sessionRecord("ses_b", "ses_a", "1970-01-01T00:00:02.000Z"),
+    sessionRecord("R", "ses_b", "1970-01-01T00:00:00.000Z"),
+  ];
+  const rows = descendantRows(sessions, "R", []);
+  assert.deepEqual(
+    rows.map((r) => r.sessionID),
+    ["ses_a", "ses_b"]
+  );
+});
+
+test("descendantRows: a self-parent record does not loop and is not included", () => {
+  const sessions = [
+    sessionRecord("R", "R", "1970-01-01T00:00:00.000Z"),
+    sessionRecord("ses_a", "R", "1970-01-01T00:00:01.000Z"),
+    sessionRecord("ses_self", "ses_self", "1970-01-01T00:00:02.000Z"),
+  ];
+  const rows = descendantRows(sessions, "R", []);
+  assert.deepEqual(
+    rows.map((r) => r.sessionID),
+    ["ses_a"]
+  );
+});
+
+test("descendantRows: unknown or empty session list falls back to tracked rows", () => {
+  const tracked = [
+    trackedRow("ses_run", "running", "1970-01-01T00:00:02.000Z"),
+    trackedRow("ses_idle", "idle", "1970-01-01T00:00:01.000Z"),
+  ];
+  for (const sessions of [undefined, []]) {
+    const rows = descendantRows(sessions, "P", tracked);
+    assert.deepEqual(
+      rows.map((r) => r.sessionID),
+      ["ses_run", "ses_idle"]
+    );
+  }
+});
+
+test("descendantRows: a running descendant omits finishedAt and sorts active", () => {
+  const sessions = [
+    sessionRecord("ses_a", "P", "1970-01-01T00:00:01.000Z", { finishedAt: 5000 }),
+    sessionRecord("ses_past", "P", "1970-01-01T00:00:02.000Z", {
+      finishedAt: 6000,
+    }),
+  ];
+  const active = descendantRows(
+    sessions,
+    "P",
+    [],
+    new Map([["ses_a", "running"]])
+  );
+  // The running descendant leads the active group and carries no finish time
+  // even though the store's update time is present.
+  assert.deepEqual(
+    active.map((r) => r.sessionID),
+    ["ses_a", "ses_past"]
+  );
+  assert.equal(active[0].status, "running");
+  assert.equal(active[0].finishedAt, undefined);
+  assert.equal(active[1].finishedAt, 6000);
+
+  // The same session once idle keeps the store's update time as its finish
+  // time and sorts into the past group.
+  const past = descendantRows(
+    sessions,
+    "P",
+    [],
+    new Map([
+      ["ses_a", "idle"],
+      ["ses_past", "idle"],
+    ])
+  );
+  assert.deepEqual(
+    past.map((r) => r.sessionID),
+    ["ses_past", "ses_a"]
+  );
+  assert.equal(past[1].status, "idle");
+  assert.equal(past[1].finishedAt, 5000);
 });

@@ -12,11 +12,11 @@ Per-server reference detail behind the tool-selection table in SKILL.md.
 | Get authoritative BibTeX | `dblp` (`search` with `include_bibtex`, `add_bibtex_entry` + `export_bibtex`) | Direct DBLP export, not model-generated |
 | Find source code / implementation of a paper | `github` (`search_code`, `search_repositories`), `sourcegraph` (`search`) | See paper-to-code linking below |
 | Find a maintained reference implementation | `github` (`search_repositories`) | Check stars and last commit before citing it |
-| Find latest SOTA | `semantic-scholar` (sort by year, filter last 1-2 years), `arxiv` (sort by submitted), `dblp` (year filters) | `ddgs` / Papers With Code as fallback |
-| Find a dataset or benchmark for a task | `semantic-scholar` (the paper that introduced it), `ddgs` on the benchmark's official site | Check license, split protocol, and version before citing |
-| Get a sensor or hardware specification | `ddgs` on the vendor or standards-body page, `webfetch` the datasheet | Vendor datasheet and standards documents are authoritative |
-| Read robotics framework docs (ROS 2, MoveIt, Nav2) | `ddgs` on the project docs, `github` for issues and source | Match the pinned distro version |
-| Find a reproducibility package or DOI | `github` (paper repo and release tags), `ddgs` for the Zenodo or OSF record | Prefer the DOI record for citation and archival |
+| Find latest SOTA | `semantic-scholar` (sort by year, filter last 1-2 years), `arxiv` (sort by submitted), `dblp` (year filters) | `web_search` / Papers With Code as fallback |
+| Find a dataset or benchmark for a task | `semantic-scholar` (the paper that introduced it), `web_search` on the benchmark's official site | Check license, split protocol, and version before citing |
+| Get a sensor or hardware specification | `web_search` on the vendor or standards-body page, `web_fetch` the datasheet | Vendor datasheet and standards documents are authoritative |
+| Read robotics framework docs (ROS 2, MoveIt, Nav2) | `web_search` on the project docs, `github` for issues and source | Match the pinned distro version |
+| Find a reproducibility package or DOI | `github` (paper repo and release tags), `web_search` for the Zenodo or OSF record | Prefer the DOI record for citation and archival |
 
 ## Per-tool details
 
@@ -64,7 +64,7 @@ To go from a paper to its reference implementation:
 
 ## Fallbacks and cautions
 
-- `ddgs` (`search_text`, `extract_content`) is the preferred quota-free general-web fallback for sources the research APIs do not cover. `websearch` / `webfetch` are the final fallback when ddgs does not surface the source.
+- `web_search` (backed by the quota-free ddgs provider) is the general-web fallback for sources the research APIs do not cover. Use `web_fetch` for the page text behind a hit and `webfetch` for a URL you already have.
 - Google Scholar has no real API; scraping violates its terms and is fragile. Use it as a last resort, never as a primary path.
 - Prefer Semantic Scholar `citationCount` over any web claim for citation metrics.
-- `websearch` / `webfetch` remain the fallback for Google Scholar, Papers With Code pages, blog posts, production post-mortems, and vendor docs.
+- `web_search` / `web_fetch` cover Google Scholar, Papers With Code pages, blog posts, production post-mortems, and vendor docs.

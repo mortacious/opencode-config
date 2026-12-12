@@ -93,12 +93,13 @@ import { Model, Plugin } from "@opencode/plugin";
 
 import { readProfileFile, type ProfileModelEntry } from "./parse.js";
 import { resolveInstanceProfile } from "./active.js";
-import { syncLaunchTierOverlay, syncProfileTiers } from "./tiers.js";
+import { syncLaunchRoleOverlay, syncProfileRoles } from "./roles.js";
 import {
   runProfileCommand,
   type ProfileCommandDeps,
   type ProfileSwitchOutcome,
 } from "./command.js";
+import { readRoleBundle, type RoleBundle } from "./roles-view.js";
 import {
   Profile,
   type ProfileAgentModelEntry,
@@ -109,7 +110,6 @@ import {
   type ProfilePopulateInput,
   type ProfilePopulateSession,
   type ProfileSetResult,
-  type ProfileTierModelEntry,
 } from "./rpc.js";
 
 const SERVICE = "profile-switcher";
@@ -778,51 +778,18 @@ export default Plugin.define({
       }
     }
 
-    // Tier summary for the sidebar: the ACTIVE profile's authored
-    // profiles/<name>/tiers.json (v2 object form: tier name -> {model,
-    // description}). Tier names and their display order are profile data, so
-    // the file's own key order is preserved. Fail-soft, never throws: a
-    // missing, unreadable, malformed, or partially invalid file returns
-    // undefined, which is the bare-profile fallback (the sidebar then renders
-    // the per-agent rows). Read locally rather than imported from another
-    // plugin (fusion-bootstrap has its own reader).
-    function currentTiers(): ProfileTierModelEntry[] | undefined {
-      try {
-        const rawText = readFileSync(
-          join(profilesDir, activeName, "tiers.json"),
-          "utf8"
-        );
-        const parsed = JSON.parse(rawText) as { tiers?: unknown };
-        const tiers = parsed?.tiers;
-        if (!tiers || typeof tiers !== "object" || Array.isArray(tiers)) {
-          return undefined;
-        }
-        const entries: ProfileTierModelEntry[] = [];
-        for (const [tier, value] of Object.entries(tiers)) {
-          if (!value || typeof value !== "object" || Array.isArray(value)) {
-            return undefined;
-          }
-          const entry = value as { model?: unknown; description?: unknown };
-          if (typeof entry.model !== "string" || entry.model.trim() === "") {
-            return undefined;
-          }
-          if (
-            typeof entry.description !== "string" ||
-            entry.description.trim() === "" ||
-            /[\r\n]/.test(entry.description)
-          ) {
-            return undefined;
-          }
-          entries.push({
-            tier,
-            model: entry.model.trim(),
-            description: entry.description.trim(),
-          });
-        }
-        return entries.length > 0 ? entries : undefined;
-      } catch {
-        return undefined;
-      }
+    // Role summary for the sidebar: the ACTIVE profile's authored
+    // profiles/<name>/roles.json (role name -> {model, description}) plus the
+    // agent -> role mapping and the escalation ladder. Role names and their
+    // display order are profile data, so the file's own key order is
+    // preserved. Fail-soft, never throws: only a missing, unreadable, or
+    // malformed file returns undefined (the bare-profile fallback, which
+    // renders the per-agent rows). A row with an empty model (an unavailable
+    // role) or an empty description stays in the bundle; it never discards
+    // the table. The reader lives in roles-view.ts so a plain-node test can
+    // exercise it without the plugin runtime.
+    function currentRoles(): RoleBundle | undefined {
+      return readRoleBundle(join(profilesDir, activeName, "roles.json"));
     }
 
     let cleanedUp = false;
@@ -1349,13 +1316,13 @@ export default Plugin.define({
 
     // ---- initial application (never persists, never emits) -------------
     if (!launchSuppressed) {
-      // Launch tier sync: a tier-managed profile's overlay is GENERATED from
-      // tiers.json. Plain and OC_PROFILE launches regenerate it here, before
-      // the first apply, so a hand-edited tiers.json is never applied stale.
+      // Launch role sync: a role-managed profile's overlay is GENERATED from
+      // roles.json. Plain and OC_PROFILE launches regenerate it here, before
+      // the first apply, so a hand-edited roles.json is never applied stale.
       // An OPENCODE_CONFIG launch (launchSuppressed) is already merged from its
       // overlay, so it is skipped. A failed sync only logs; the existing
       // overlay still applies (setup cannot abort the launch).
-      await syncLaunchTierOverlay(
+      await syncLaunchRoleOverlay(
         { configDir: CONFIG_DIR, profile: activeName, launchSuppressed, log },
         () => applyProfile(activeName, { persist: false, emit: false })
       );
@@ -1400,11 +1367,17 @@ export default Plugin.define({
     }
 
     async function currentProfile(): Promise<ProfileCurrentResult> {
-      const tiers = currentTiers();
+      const roleData = currentRoles();
       return {
         active: activeName,
         agents: currentAgentModels(),
-        ...(tiers ? { tiers, tierProfile: activeName } : {}),
+        ...(roleData
+          ? {
+              roles: roleData.roles,
+              agentRoles: roleData.agentRoles,
+              escalation: roleData.escalation,
+            }
+          : {}),
       };
     }
 
@@ -1425,24 +1398,24 @@ export default Plugin.define({
           data: { name },
         };
       }
-      // A tier-managed profile's overlay is GENERATED: regenerate it from the
-      // authored tiers before anything is persisted or applied, exactly like
+      // A role-managed profile's overlay is GENERATED: regenerate it from the
+      // authored roles before anything is persisted or applied, exactly like
       // the launcher's sync. A failure refuses the switch - no state write,
-      // no model transform - and surfaces the tiers-sync error text.
-      const tiersSync = await syncProfileTiers({
+      // no model transform - and surfaces the roles-sync error text.
+      const rolesSync = await syncProfileRoles({
         configDir: CONFIG_DIR,
         profile: name,
       });
-      if (!tiersSync.ok) {
-        log("warn", "tier sync failed; switch refused", {
+      if (!rolesSync.ok) {
+        log("warn", "role sync failed; switch refused", {
           profile: name,
-          error: tiersSync.output,
+          error: rolesSync.output,
         });
         return {
           ok: false,
-          code: "tiers_sync_failed",
-          message: "tier sync failed for " + name + ": " + tiersSync.output,
-          data: { name, output: tiersSync.output },
+          code: "roles_sync_failed",
+          message: "role sync failed for " + name + ": " + rolesSync.output,
+          data: { name, output: rolesSync.output },
         };
       }
       const result = await applyProfile(name, {
@@ -1660,12 +1633,18 @@ export default Plugin.define({
     }
 
     emitChanged = async (active: string) => {
-      const tiers = currentTiers();
+      const roleData = currentRoles();
       await guardedEmit("changed", () =>
         rpcRegistration.events.emit("changed", {
           active,
           agents: currentAgentModels(),
-          ...(tiers ? { tiers, tierProfile: activeName } : {}),
+          ...(roleData
+            ? {
+                roles: roleData.roles,
+                agentRoles: roleData.agentRoles,
+                escalation: roleData.escalation,
+              }
+            : {}),
         })
       );
     };

@@ -27,24 +27,44 @@ Personal opencode configuration. Managed as a public git repo for deployment acr
    cd ~/.config/opencode
    ./install.sh
    ```
-   This installs the local plugin-authoring dependencies (`@opencode-ai/plugin`, `@opencode/plugin`) into `./node_modules` (nothing global), auto-installs the `github-mcp-server` Go binary into `./bin/`, a self-contained Python venv with `mcp-dblp` at `./.venv/`, and a second venv with `ddgs[mcp]` at `./.venv-ddgs/` (ddgs gets its own venv because mcp-dblp pins `mcp<2` while `ddgs[mcp]` requires `mcp>=2.0`), checks that `codegraph` is available on PATH, and reminds you to set `NEURALWATT_API_KEY`.
+   This installs the local plugin-authoring dependencies (`@opencode-ai/plugin`, `@opencode/plugin`) into `./node_modules` (nothing global), auto-installs the `github-mcp-server` Go binary into `./bin/`, creates three Python venvs with `uv` - `./.venv/` (`mcp-dblp` plus the `counsel` server deps), `./.venv-ddgs/` (`ddgs[mcp]`, retained), and `./.venv-web/` (the `web` pool's `mcp` and `ddgs`) - installs every local plugin package's dependencies, checks that `codegraph` is available on PATH, and reminds you to set `NEURALWATT_API_KEY`.
 5. Install `codegraph` yourself if the script warned it is missing (on Arch: `sudo pacman -S codegraph`). The codegraph MCP server configured in `opencode.jsonc` will not start without it.
 6. `install.sh` now auto-installs the `github-mcp-server` Go binary into `./bin/` (symlinks a system one if present, otherwise downloads the latest release from GitHub) and creates a self-contained Python venv at `./.venv/` with `mcp-dblp` installed via `uv`. Run `./install.sh` on each deployed machine; re-running is safe.
 7. `install.sh` creates empty placeholder files in `secrets/` for the research-API keys. Paste each key into its file (just the key, no `var=` prefix or quotes): `secrets/semantic_scholar_api_key` (optional, https://www.semanticscholar.org/product/api) and `secrets/github_personal_access_token` (recommended, https://github.com/settings/tokens). No shell sourcing needed - opencode reads these files directly at startup.
 8. Export `NEURALWATT_API_KEY` in your shell (e.g. add to `~/.bashrc` or `~/.zshrc`).
 9. Start opencode. It will resolve `opencode-dcp@2.0.5` (listed in `opencode.jsonc`) on first run; the local plugin package `plugin-src/fusion-audit` is also listed there and its dependencies are installed by `./install.sh`.
-10. The local plugin package `plugin-src/profile-switcher` (also listed in `opencode.jsonc`) is installed by `./install.sh` and provides in-session profile switching: `/profile` in the TUI plus a `Profile:` sidebar indicator, hot-swapping agent models without a service restart. Profile state is per opencode window directory in `<CONFIG_DIR>/.active-profile` (format v1: an optional machine-wide `global\t<name>` fallback record plus one `location\t<absDir>\t<name>` record per directory; an explicit per-directory `default` overrides the global fallback; a legacy single-line file is read as the global record). The plugin resolves the active profile when opencode starts (launched `OPENCODE_CONFIG` overlay, then `OC_PROFILE`, then the directory's `location` record, then the last global record, then `default`) and applies it at runtime, so plain `opencode` launches under the directory's profile; for a tier-managed profile it first regenerates the overlay from `tiers.json` (an `OPENCODE_CONFIG` launch skips that: its overlay is already merged). `opencode-profile switch <name>` sets the CURRENT directory's profile; `opencode-profile switch --global <name>` writes the machine-wide fallback. Windows in different directories are fully independent, with separate profile records and no cross-window model migration; windows on the same directory share that directory's record and, within one shared service, converge with each other. A live switch rewrites the persisted models of the sessions the switching window currently has open as tabs (plus sessions created in that location afterward) - not the whole history - and only sessions whose model matches the previous profile target for their agent migrate: sessions manually moved to a different model are left alone, and sessions running at switch time pick up the new model once idle.
+10. The local plugin package `plugin-src/profile-switcher` (also listed in `opencode.jsonc`) is installed by `./install.sh` and provides in-session profile switching: `/profile` in the TUI plus a `Profile:` sidebar indicator, hot-swapping agent models without a service restart. Profile state is per opencode window directory in `<CONFIG_DIR>/.active-profile` (format v1: an optional machine-wide `global\t<name>` fallback record plus one `location\t<absDir>\t<name>` record per directory; an explicit per-directory `default` overrides the global fallback; a legacy single-line file is read as the global record). The plugin resolves the active profile when opencode starts (launched `OPENCODE_CONFIG` overlay, then `OC_PROFILE`, then the directory's `location` record, then the last global record, then `default`) and applies it at runtime, so plain `opencode` launches under the directory's profile; for a role-managed profile it first regenerates the overlay from `roles.json` (an `OPENCODE_CONFIG` launch skips that: its overlay is already merged). `opencode-profile switch <name>` sets the CURRENT directory's profile; `opencode-profile switch --global <name>` writes the machine-wide fallback. Windows in different directories are fully independent, with separate profile records and no cross-window model migration; windows on the same directory share that directory's record and, within one shared service, converge with each other. A live switch rewrites the persisted models of the sessions the switching window currently has open as tabs (plus sessions created in that location afterward) - not the whole history - and only sessions whose model matches the previous profile target for their agent migrate: sessions manually moved to a different model are left alone, and sessions running at switch time pick up the new model once idle.
 11. The local plugin package `plugin-src/subagent-view` restores the v1-style live subagent model/token sidebar section. Its dependencies are installed by `./install.sh`.
 12. The local plugin package `plugin-src/fusion-bootstrap` injects the Fusion skill reminder as an extra system part (primaries get the delegation-template nudge, children get the "task prompt is the full spec" reminder). Its dependencies are installed by `./install.sh`.
 13. The local plugin package `plugin-src/fusion-channel` provides the `report` tool (child -> parent notes/questions/blockers, written to a durable inbox log). It has no external dependencies; `./install.sh` installs it like the others.
 14. The local plugin package `plugin-src/subagent-cap` caps concurrent subagent spawns per profile (unlimited by default). Its dependencies are installed by `./install.sh`.
-15. The local plugin package `plugin-src/kernel` adds the `kernel` and `kernel_export` tools (one persistent Python kernel per session, plus nbformat 4.5 export); the `debugger` MCP server (`@debugmcp/mcp-debugger@0.26.0`) is configured in `opencode.jsonc`. Both are covered in "Kernel and debugger" below, and `scripts/check-runtime.sh` reports whether their Python prerequisites are present.
-16. The local plugin package `plugin-src/advisor-bridge` registers `advisor_start`/`advisor_inform` for a permanent per-orchestrator advisor session and focuses its tab on first creation when the new session's title prefix and agent match the configured ones; `commands/advise.md` provides `/advise`. Its dependencies are installed by `./install.sh`, and it is registered in `opencode.jsonc` as an options object (`agent` and `titlePrefix`).
+15. The local plugin package `plugin-src/handoff-bridge` backs `/handoff`: a hidden `handoff` agent runs in a child session, writes the outline from the branch plan log and git state, and calls `handoff_start`, which creates a root successor session on `orchestrator` with the queued preamble; the TUI half focuses the new tab. Its dependencies are installed by `./install.sh`.
+16. The local plugin package `plugin-src/tool-diet` removes tools the active profile's `tools.deny` list names from every model request. Its dependencies are installed by `./install.sh`.
+17. The local plugin package `plugin-src/notebook` injects a capped, read-only `lab-notebook/` snapshot into the configured agents and serves `/notebook status|validate` (see "What runs"). Its dependencies are installed by `./install.sh`.
+18. The local plugin package `plugin-src/progress` provides the `progress` tool and job listing over the state files written by `bin/opencode-progress`, plus the TUI footer status line (see "What runs"). Its dependencies are installed by `./install.sh`.
+19. The local plugin package `plugin-src/kernel` adds the `kernel` and `kernel_export` tools (one persistent Python kernel per session, plus nbformat 4.5 export); its `opencode.jsonc` entry is currently commented out (temporarily disabled 2026-12-07: the plugin crashes; re-enable by uncommenting), so the `kernel` skill stays denied meanwhile. The `debugger` MCP server (`@debugmcp/mcp-debugger@0.26.0`) is configured and active. Both are covered in "Kernel and debugger" below, and `scripts/check-runtime.sh` reports whether their Python prerequisites are present.
+
+## What runs
+
+- **`counsel`** - local MCP server (`bin/mcp-counsel`, `mcp-servers/counsel/`, configured by
+  `counsel.json`): `counsel_ask` / `counsel_compare` / `counsel_status` and `/counsel "<topic>"`.
+  It shells out to the local `lumo` and `claude` CLIs, so a logged-in CLI is required and no API
+  key is needed; it is a last-resort second opinion, not a retrieval service.
+- **`web`** - pooled MCP server (`bin/mcp-web`, `mcp-servers/web/`, configured by `web.json`)
+  fronting `web_search` / `web_fetch` / `web_status`. The `ddgs` provider is enabled and needs no
+  quota or key; `parallel` and `exa` stay disabled in the shipped config unless their key file or
+  `PARALLEL_API_KEY` / `EXA_API_KEY` is present.
+- **`notebook`** - plugin (`plugin-src/notebook/`, configured by `notebook.json`) that injects a
+  capped, read-only `lab-notebook/` snapshot into `orchestrator` and `analyst` sessions and serves
+  `/notebook status|validate` (`/notebook consolidate` is the manual consolidation trigger). The
+  `notebook-rules` and `research-lab-notebook` skills define the record; the vendored validator
+  takes `--strict` to fail on warnings.
 
 ## Kernel and debugger
 
 Two additions cover work that outlives one tool call: a session-scoped Python kernel, and a DAP
-debugger for Python and C/C++.
+debugger for Python and C/C++. The kernel plugin's `opencode.jsonc` entry is commented out for now
+(see the install step); the debugger is active.
 
 - **`kernel`** runs one Python cell per call in a persistent Jupyter kernel owned by
   `plugin-src/kernel/` (plugin + `host.py`). State persists across calls and compaction, each
@@ -77,7 +97,7 @@ debugger for Python and C/C++.
 
 The transcript is the primary kernel cell view. With `"session": { "verbosity": "medium" }` in
 `cli.json`, ordinary tool calls including `kernel` render as their own rows while
-read/search exploration calls (`read`, `glob`, `grep`, `webfetch`, `websearch`) still group under
+read/search exploration calls (`read`, `glob`, `grep`, `webfetch`, `web_search`) still group under
 `exploration`. Expanding a `kernel` call shows the source as its input, the executed cell's
 `In[n]`-labeled result text, and inline images. `/kernel` remains the optional full-session
 panel: syntax-highlighted cells, their outputs, images, and reset dividers
@@ -112,57 +132,24 @@ tool for inspecting, reading, editing, running, cleaning, and LSP-checking noteb
 kernel is session-scoped and does not require a notebook file to exist. `kernel_export` writes a
 standard nbformat notebook that such a tool, or Jupyter itself, can then open and edit.
 
-## Advisor bridge
-
-`advisor` is a read-only `mode: all` agent for advisory discussion. The generic `advisor` tier is
-optional: a profile that defines it chooses its model and maps the agent to it. The shipped
-`default` and `nightsense` profiles use `claude-agent/opus` (the Claude Agent subscription alias),
-so there the advisor runs on the logged-in Claude Agent provider (`claude auth login` or
-`/connect`), not on OpenCode provider credits, and without that provider no model resolves.
-`cheap-local` leaves the tier unset, so `/advise` refuses and reports that the advisor is not
-configured for that profile. Any profile that defines the tier can choose any provider and model
-for it. The bridge is the `plugin-src/advisor-bridge` plugin plus `commands/advise.md`.
-
-- `/advise "<topic>"` (agent `orchestrator`) sends only the plan essentials: Plan, Open issues,
-  Next step, and recent Decisions. It calls `advisor_start` once, which creates or continues the
-  orchestrator's optional permanent advisor session (a root session without `parentID`) and prompts
-  it.
-- Later `/advise` rounds prompt the same advisor session, so earlier advice and context carry
-  forward; the session is recreated only on authoritative absence (a not-found read is confirmed
-  gone; any other failed session read leaves the thread and both mappings intact). The advisor
-  never edits files or delegates.
-- The advisor informs on request. In an orchestrator-started session it calls `advisor_inform`,
-  which posts its update to the orchestrator as a queued synthetic message and keeps the advisor
-  session alive; the advisor may keep discussing and inform again at any point. A user-invoked
-  advisor has no orchestrator mapping, so its report is its reply. The orchestrator treats the
-  update as advice, not as a user command. Each orchestrator session has one optional permanent
-  advisor.
-- The advisor tab persists after an update. The TUI half may auto-focus it on first creation (best
-  effort) only when the new root session's title starts with the configured title prefix and its
-  agent is the configured advisor agent; later rounds and a disabled tab bar fall back to a manual
-  switch.
-- Permissions: `orchestrator` may call `advisor_start`; only `advisor` may call `advisor_inform`
-  (and it denies `advisor_start` for itself); every other agent denies both.
-- A live smoke spends Claude subscription quota; run it only after confirming that is acceptable.
-
 ## What lives where
 
-See `REPO.md` for the authoritative layout map and `AGENTS.md` for the Fusion delegation pattern that governs how the agents (`orchestrator` as the single entrypoint, then `sidekick` for execution and commits, `analyst` for read-only exploration/research/planning/visual inspection/red-team, `reviewer` for the audit gate, and the read-only `advisor` for advisory discussion) divide planning from execution.
+See `REPO.md` for the authoritative layout map and `AGENTS.md` for the Fusion delegation pattern that governs how the agents (`orchestrator` as the single entrypoint, then `sidekick` for execution and commits, `analyst` for read-only exploration/research/planning/visual inspection/red-team, and `reviewer` for the audit gate) divide planning from execution.
 
 ## Profiles
 
-A home-grown profile system lets you launch opencode under different model/config overlays. Each profile authors `profiles/<name>/tiers.json`, which defines the tier names, their models, one-line descriptions, and a default tier per agent; a profile may define different or additional tiers. `scripts/tiers-sync.mjs` expands it into a GENERATED `profiles/<name>/opencode.jsonc`. An empty tier model marks that tier unavailable in the profile rather than invalid: `cheap-local` ships its vision tier unset because its local model has no vision support, and only an unmapped tier may be empty. The optional `advisor` tier is a per-profile exception: `default`/`nightsense` use `claude-agent/opus`, `cheap-local` leaves it unset (no tier, no `agents.advisor` mapping) so `/advise` reports the advisor as not configured there, and a profile with no `tiers.json` uses the base `opencode.jsonc` `agents.advisor.model` pin. The shipped profiles map the hidden `compaction` agent to the `small` tier, so a non-default profile compacts on its small tier; the base `opencode.jsonc` leaves it unset, so the `default` profile - which mirrors the base pins - and an unconfigured profile compact with the session model. The bootstrap tier table resolves the profile per session directory (launched `OPENCODE_CONFIG` overlay, then `OC_PROFILE`, then that directory's `location` record in `.active-profile`, then the last global record, then `default`), renders an unavailable tier as `unavailable`, and tells the primary not to route work that needs that modality to any model and to tell the user it is unavailable. The `profile-switcher` plugin applies the resolved profile's model subset at runtime, so no launcher is needed. Edit `tiers.json`, never the generated overlay: a hand-edited `tiers.json` is synced on the next `./install.sh` (which runs `scripts/tiers-sync.mjs --all`), `opencode-profile add`, profile switch, or plain `opencode` launch (the profile-switcher plugin regenerates the resolved profile's overlay at setup; an `OPENCODE_CONFIG` launch skips that because its overlay is already merged). Profiles travel with the repo via `git pull`.
+A home-grown profile system lets you launch opencode under different model/config overlays. Each profile authors `profiles/<name>/roles.json`, which defines the role names, their models, one-line descriptions, a default role per agent, an ordered `escalation` ladder, and a `tools.deny` list of tool-id patterns; a profile may define different or additional roles. `scripts/roles-sync.mjs` expands it into a GENERATED `profiles/<name>/opencode.jsonc`. An empty role model marks that role unavailable in the profile rather than invalid: `cheap-local` ships its vision role unset because its local model has no vision support, and only an unmapped role may be empty. The shipped profiles map the hidden `compaction` agent to the `tiny` role; `default` pins that role to `opencode-go/deepseek-v4.1-flash#high`, and the base `opencode.jsonc` leaves compaction unset, so only an unconfigured profile compacts with the session model. The bootstrap role table resolves the profile per session directory (launched `OPENCODE_CONFIG` overlay, then `OC_PROFILE`, then that directory's `location` record in `.active-profile`, then the last global record, then `default`), renders an unavailable role as `unavailable`, and tells the primary not to route work that needs that modality to any model and to tell the user it is unavailable. The `profile-switcher` plugin applies the resolved profile's model subset at runtime, so no launcher is needed. Edit `roles.json`, never the generated overlay: a hand-edited `roles.json` is synced on the next `./install.sh` (which runs `scripts/roles-sync.mjs --all`), `opencode-profile add`, profile switch, or plain `opencode` launch (the profile-switcher plugin regenerates the resolved profile's overlay at setup; an `OPENCODE_CONFIG` launch skips that because its overlay is already merged). Profiles travel with the repo via `git pull`.
 
 ### Install
 
-`./install.sh` symlinks `bin/opencode-profile` into `~/.local/bin/opencode-profile` (or `/usr/local/bin/opencode-profile` if that is writable) and removes an `oc` symlink left by an older install. Make sure `~/.local/bin` is on your PATH (add `export PATH="$HOME/.local/bin:$PATH"` to your shell rc if not). It also runs `scripts/tiers-sync.mjs --all` to regenerate every tier-managed overlay, and ensures `profiles/default/opencode.jsonc` exists; it is tracked and generated from `profiles/default/tiers.json`, so a normal checkout already has it. `opencode-profile` only manages profiles - it never launches opencode.
+`./install.sh` symlinks `bin/opencode-profile` into `~/.local/bin/opencode-profile` (or `/usr/local/bin/opencode-profile` if that is writable) and removes an `oc` symlink left by an older install. Make sure `~/.local/bin` is on your PATH (add `export PATH="$HOME/.local/bin:$PATH"` to your shell rc if not). It also runs `scripts/roles-sync.mjs --all` to regenerate every role-managed overlay, and ensures `profiles/default/opencode.jsonc` exists; it is tracked and generated from `profiles/default/roles.json`, so a normal checkout already has it. `opencode-profile` only manages profiles - it never launches opencode.
 
 ### Use
 
 Plain `opencode` applies the active profile for the current directory - the `profile-switcher` plugin resolves it at startup. For a one-off launch under another profile (not persisted):
 ```
-OC_PROFILE=cheap-local opencode   # cheap-local tier models: every agent except the advisor (no advisor tier; /advise refuses)
-OC_PROFILE=default opencode       # deepseek-v4.1-flash tiers, vision on glm-5.3-flash
+OC_PROFILE=cheap-local opencode   # cheap-local role models: every agent
+OC_PROFILE=default opencode       # deepseek-v4.1-flash roles, vision on glm-5.3-flash
 opencode                          # uses .active-profile or 'default'
 ```
 `OC_PROFILE` is a launch-only override: it is never written to `.active-profile`.
@@ -184,12 +171,12 @@ opencode-profile current
 
 ### Fork a profile (optionally swapping every model)
 
-Create a new cheap-local-style profile by cloning a tier-managed profile and retargeting every tier entry to one id (requires `jq`). The clone copies `tiers.json`; the overlay is regenerated from it, so the clone stays tier-managed:
+Create a new cheap-local-style profile by cloning a role-managed profile and retargeting every role entry to one id (requires `jq`). The clone copies `roles.json`; the overlay is regenerated from it, so the clone stays role-managed:
 ```
 opencode-profile add experimental --clone default --swap-model "<provider>/<model-id>"
 ```
 
-For a tier-managed profile `--swap-model` rewrites all tier entries, so variants come from the new id. A legacy overlay without `tiers.json` instead has every `agents.*.model` plus `small_model` rewritten and `variant` fields stripped (the new provider may not define any).
+For a role-managed profile `--swap-model` rewrites all role entries, so variants come from the new id. A legacy overlay without `roles.json` instead has every `agents.*.model` plus `small_model` rewritten and `variant` fields stripped (the new provider may not define any).
 
 ### Install an external project-local bundle
 
@@ -202,7 +189,7 @@ For `agentic-vault` the result lands in `~/my-vault/.opencode/`.
 
 ### Adding a new model for cheap experiments
 
-If the model is not yet registered as a provider model in `opencode.jsonc`, add it under the relevant `provider.<name>.models` block first. Then edit the relevant `profiles/<name>/tiers.json` tier value (synced by the next `./install.sh`, `opencode-profile add`, or profile switch), or fork:
+If the model is not yet registered as a provider model in `opencode.jsonc`, add it under the relevant `provider.<name>.models` block first. Then edit the relevant `profiles/<name>/roles.json` role value (synced by the next `./install.sh`, `opencode-profile add`, or profile switch), or fork:
 ```
 opencode-profile add cheap-qwen --clone default --swap-model "<provider>/<model-id>"
 OC_PROFILE=cheap-qwen opencode

@@ -1,0 +1,4 @@
+#!/bin/sh
+set -eu
+REPO=$(CDPATH= cd -- "$(dirname -- "$(readlink -f "$0")")/.." && pwd)
+exec "$REPO/.venv/bin/python" "$REPO/mcp-servers/counsel/server.py" "$@"

@@ -25,24 +25,33 @@ export interface ProfileAgentModelEntry {
   model: string;
 }
 
-// One row of a profile's authored tier table (profiles/<name>/tiers.json):
-// the tier name, the model ref it resolves to, and the authored one-line
-// description of the work that tier suits.
-export interface ProfileTierModelEntry {
-  tier: string;
+// One row of a profile's authored role table (profiles/<name>/roles.json):
+// the role name, the model ref it resolves to, and the authored one-line
+// description of the work that role suits.
+export interface ProfileRoleModelEntry {
+  role: string;
   model: string;
   description?: string;
+}
+
+// One agent's default role in the active profile (the roles.json agents
+// mapping, agent -> role name).
+export interface ProfileAgentRoleEntry {
+  agent: string;
+  role: string;
 }
 
 export interface ProfileCurrentResult {
   active: string;
   agents?: ProfileAgentModelEntry[];
-  // The active profile's authored tier rows, in the order tiers.json declares
-  // them. Absent when the profile authors no readable tiers.json, in which case
+  // The active profile's authored role rows, in the order roles.json declares
+  // them. Absent when the profile authors no readable roles.json, in which case
   // the sidebar falls back to the per-agent rows.
-  tiers?: ProfileTierModelEntry[];
-  // The profile name the tiers were read from; present exactly when tiers is.
-  tierProfile?: string;
+  roles?: ProfileRoleModelEntry[];
+  // The profile's agent -> role mapping, present exactly when roles is.
+  agentRoles?: ProfileAgentRoleEntry[];
+  // The profile's escalation ladder (role names), present exactly when roles is.
+  escalation?: string[];
 }
 
 export interface ProfileAppliedEntry {
@@ -60,8 +69,9 @@ export interface ProfileSetResult {
 export interface ProfileChangedEvent {
   active: string;
   agents?: ProfileAgentModelEntry[];
-  tiers?: ProfileTierModelEntry[];
-  tierProfile?: string;
+  roles?: ProfileRoleModelEntry[];
+  agentRoles?: ProfileAgentRoleEntry[];
+  escalation?: string[];
 }
 
 export interface ProfilePopulateSession {
@@ -151,20 +161,35 @@ export const Profile = Rpc.define({
               additionalProperties: false,
             },
           },
-          tiers: {
+          roles: {
             type: "array",
             items: {
               type: "object",
               properties: {
-                tier: { type: "string" },
+                role: { type: "string" },
                 model: { type: "string" },
                 description: { type: "string" },
               },
-              required: ["tier", "model"],
+              required: ["role", "model"],
               additionalProperties: false,
             },
           },
-          tierProfile: { type: "string", minLength: 1 },
+          agentRoles: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                agent: { type: "string" },
+                role: { type: "string" },
+              },
+              required: ["agent", "role"],
+              additionalProperties: false,
+            },
+          },
+          escalation: {
+            type: "array",
+            items: { type: "string" },
+          },
         },
         required: ["active", "agents"],
         additionalProperties: false,
@@ -213,9 +238,9 @@ export const Profile = Rpc.define({
           required: ["name"],
           additionalProperties: false,
         },
-        // The profile is tier-managed and scripts/tiers-sync.mjs rejected it
+        // The profile is role-managed and scripts/roles-sync.mjs rejected it
         // (or could not write the generated overlay); nothing was persisted.
-        tiers_sync_failed: {
+        roles_sync_failed: {
           type: "object",
           properties: {
             name: { type: "string" },
@@ -289,20 +314,35 @@ export const Profile = Rpc.define({
               additionalProperties: false,
             },
           },
-          tiers: {
+          roles: {
             type: "array",
             items: {
               type: "object",
               properties: {
-                tier: { type: "string" },
+                role: { type: "string" },
                 model: { type: "string" },
                 description: { type: "string" },
               },
-              required: ["tier", "model"],
+              required: ["role", "model"],
               additionalProperties: false,
             },
           },
-          tierProfile: { type: "string", minLength: 1 },
+          agentRoles: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: {
+                agent: { type: "string" },
+                role: { type: "string" },
+              },
+              required: ["agent", "role"],
+              additionalProperties: false,
+            },
+          },
+          escalation: {
+            type: "array",
+            items: { type: "string" },
+          },
         },
         required: ["active"],
         additionalProperties: false,

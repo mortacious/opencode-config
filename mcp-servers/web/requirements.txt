@@ -1,0 +1,6 @@
+# mcp 1.x is the pinned line: this server uses the FastMCP API that
+# mcp 1.30.0 ships (mcp 2.x renamed it to MCPServer).
+mcp==1.30.0
+# Bare ddgs only: the optional peer-to-peer cache extra is deliberately not
+# installed, so search results are never shared through that cache.
+ddgs==9.16.1

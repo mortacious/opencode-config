@@ -1,6 +1,6 @@
 ---
 name: simplify
-description: Use when simplifying working code for clarity without changing behavior - after a feature passes tests but feels heavier than needed, when review flags nesting or readability, or before consolidating duplication. Do not use when the code's behavior is not yet understood, when it is performance-sensitive and the clearer version would be slower, when the module is about to be rewritten, or for prose, papers, or analysis write-ups - this skill is code clarity only.
+description: Use when simplifying working code for clarity without changing behavior - after tests pass, or when review flags nesting and duplication.
 ---
 
 # Code Simplification

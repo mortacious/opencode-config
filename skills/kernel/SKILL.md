@@ -1,6 +1,7 @@
 ---
 name: kernel
 description: Use when a task needs persistent Python state across tool calls - data-heavy analysis, long-lived objects or loaded models, conda/venv environments, or notebook output - through the kernel tool and kernel_export. Covers interpreter selection, timeouts, reset, image outputs, and export. Do not use it for JavaScript (that stays on execute) or for one-shot shell commands.
+disable-model-invocation: true
 ---
 
 # Kernel
@@ -87,7 +88,7 @@ not reset to "fix" a slow cell, use a longer timeout.
 Captured stdout/stderr are returned inline up to 50 KiB; past that the full text is written to a
 log file and the result carries its path. Read the log or narrow the cell rather than raising
 the cap. Images (matplotlib, PIL, anything producing a MIME image bundle) are saved to disk and
-returned as file paths. To inspect one, hand the path to the vision tier (the `analyst` agent) -
+returned as file paths. To inspect one, hand the path to the vision role (the `analyst` agent) -
 the kernel does not describe pixels.
 
 ### Panel and image previews

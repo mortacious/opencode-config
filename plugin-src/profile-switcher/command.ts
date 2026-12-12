@@ -33,7 +33,7 @@ export type ProfileSwitchOutcome =
   | { ok: true; result: ProfileSetResult }
   | {
       ok: false;
-      code: "unknown_profile" | "tiers_sync_failed";
+      code: "unknown_profile" | "roles_sync_failed";
       message: string;
       data: { name: string } | { name: string; output: string };
     };
@@ -76,17 +76,17 @@ export async function runProfileCommand(
   if (parsed.action === "current") {
     const current = await deps.current();
     const agents = current.agents?.length ?? 0;
-    const tiers =
-      current.tiers && current.tiers.length > 0
-        ? String(current.tiers.length)
+    const roles =
+      current.roles && current.roles.length > 0
+        ? String(current.roles.length)
         : "none";
     return (
       "profile: active=" +
       current.active +
       "; agents=" +
       agents +
-      "; tiers=" +
-      tiers
+      "; roles=" +
+      roles
     );
   }
   const outcome = await deps.switchProfile(parsed.name);

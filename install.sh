@@ -4,10 +4,23 @@
 # Idempotent: safe to re-run.
 set -euo pipefail
 
+# --- options ---
+# --no-path-links: skip the ~/.local/bin / /usr/local/bin symlink step below, so
+# this script is safe to run from a git worktree without rewriting the live PATH
+# links. Any other argument is an error.
+PATH_LINKS=1
+for arg in "$@"; do
+  case "$arg" in
+    --no-path-links) PATH_LINKS=0 ;;
+    *) echo "unknown option: $arg" >&2; exit 2 ;;
+  esac
+done
+
 CONFIG_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$CONFIG_DIR/bin"
 VENV_DIR="$CONFIG_DIR/.venv"
 VENV_DDGS="$CONFIG_DIR/.venv-ddgs"
+VENV_WEB="$CONFIG_DIR/.venv-web"
 SECRETS_DIR="$CONFIG_DIR/secrets"
 
 echo "=== opencode config bootstrap ==="
@@ -146,26 +159,57 @@ else
   else
     echo "OK: mcp-dblp installed in $VENV_DIR."
   fi
-  # ddgs: metasearch MCP (search_text, search_images, search_news, search_videos,
-  # search_books, extract_content). No key required (scrapes DuckDuckGo).
-  # Used by sparring + research for general web lookups (Exa-quota-free).
-  # ddgs gets its own venv (.venv-ddgs): mcp-dblp pins mcp>=1.20,<2, while
-  # ddgs[mcp] requires mcp>=2.0 - the two cannot share one venv. opencode.jsonc
-  # references it via {env:HOME}/.config/opencode/.venv-ddgs/bin/ddgs.
+  # counsel MCP: explicit counsel through the Lumo and Claude CLIs. It shares
+  # the dblp venv because both target the mcp 1.x line; its own requirements.txt
+  # pins the mcp package it needs (no YAML dependency).
+  if [ -d "$CONFIG_DIR/mcp-servers/counsel" ]; then
+    echo "Installing counsel MCP deps into $VENV_DIR ..."
+    if ! uv pip install --python "$VENV_DIR/bin/python" -r "$CONFIG_DIR/mcp-servers/counsel/requirements.txt" >/dev/null 2>&1; then
+      echo "WARNING: failed to install counsel MCP deps. The counsel MCP server will not start." >&2
+    else
+      echo "OK: counsel MCP deps installed in $VENV_DIR."
+    fi
+  fi
+  # ddgs: retained for migration. The standalone ddgs MCP server entry is gone;
+  # the web pool's ddgs provider runs in .venv-web. This venv is harmless if
+  # unused and is removed once the live switch-over is verified.
   # Always (re)install ddgs[mcp]: ensures the [mcp] extras are present even if
   # bare ddgs was previously installed without them. uv pip install is idempotent.
   if [ ! -d "$VENV_DDGS" ]; then
     echo "Creating Python venv at $VENV_DDGS ..."
     if ! uv venv "$VENV_DDGS" >/dev/null 2>&1; then
-      echo "WARNING: failed to create venv at $VENV_DDGS. The ddgs MCP server will not start." >&2
+      echo "WARNING: failed to create venv at $VENV_DDGS. ddgs tooling will not be installed." >&2
     fi
   fi
   if [ -d "$VENV_DDGS" ]; then
     echo "Installing ddgs[mcp] into $VENV_DDGS ..."
     if ! uv pip install --python "$VENV_DDGS/bin/python" "ddgs[mcp]" >/dev/null 2>&1; then
-      echo "WARNING: failed to install ddgs[mcp]. The ddgs MCP server will not start." >&2
+      echo "WARNING: failed to install ddgs[mcp]. ddgs tooling will not be installed." >&2
     else
       echo "OK: ddgs[mcp] installed in $VENV_DDGS."
+    fi
+  fi
+  # web pool MCP: the shared front door for ddgs, Parallel and Exa. It gets its
+  # own venv (.venv-web) because it installs its own pinned stack from
+  # mcp-servers/web/requirements.txt (mcp 1.x FastMCP plus bare ddgs), separate
+  # from the retained ddgs venv installed from the ddgs[mcp] extra. No login
+  # or API key is needed.
+  # opencode.jsonc references it via {env:HOME}/.config/opencode/bin/mcp-web,
+  # which execs .venv-web/bin/python on mcp-servers/web/server.py.
+  if [ -d "$CONFIG_DIR/mcp-servers/web" ]; then
+    if [ ! -d "$VENV_WEB" ]; then
+      echo "Creating Python venv at $VENV_WEB ..."
+      if ! uv venv "$VENV_WEB" >/dev/null 2>&1; then
+        echo "WARNING: failed to create venv at $VENV_WEB. The web MCP server will not start." >&2
+      fi
+    fi
+    if [ -d "$VENV_WEB" ]; then
+      echo "Installing web MCP deps into $VENV_WEB ..."
+      if ! uv pip install --python "$VENV_WEB/bin/python" -r "$CONFIG_DIR/mcp-servers/web/requirements.txt" >/dev/null 2>&1; then
+        echo "WARNING: failed to install web MCP deps. The web MCP server will not start." >&2
+      else
+        echo "OK: web MCP deps installed in $VENV_WEB."
+      fi
     fi
   fi
   # NOTE: sourcegraph-mcp is NOT auto-installed. It is disabled in opencode.jsonc
@@ -229,19 +273,6 @@ else
   echo "OK: fusion-channel plugin deps installed."
 fi
 
-# --- advisor-bridge plugin package (plugin-src/advisor-bridge) ---
-# Registered in opencode.jsonc "plugins" as an object entry with options:
-# { "package": "./plugin-src/advisor-bridge", options: { "agent": "advisor",
-# "titlePrefix": "Advisor: " } }. It is a local plugin package with its own
-# dependency (@opencode/plugin), resolved from its own node_modules - so it
-# needs its own install step here.
-echo "Installing advisor-bridge plugin deps (plugin-src/advisor-bridge)..."
-if ! ( cd "$CONFIG_DIR/plugin-src/advisor-bridge" && npm install --no-audit --no-fund ); then
-  echo "WARNING: failed to install advisor-bridge plugin deps; the plugin will not load." >&2
-else
-  echo "OK: advisor-bridge plugin deps installed."
-fi
-
 # --- profile-switcher plugin package (plugin-src/profile-switcher) ---
 # Registered in opencode.jsonc "plugins" as the plain string
 # "./plugin-src/profile-switcher". It is a local plugin package with its own
@@ -290,6 +321,45 @@ if ! ( cd "$CONFIG_DIR/plugin-src/progress" && npm install --no-audit --no-fund 
   echo "WARNING: failed to install progress plugin deps; the plugin will not load." >&2
 else
   echo "OK: progress plugin deps installed."
+fi
+
+# --- handoff-bridge plugin package (plugin-src/handoff-bridge) ---
+# Registered in opencode.jsonc "plugins" as an object entry with options
+# { "package": "./plugin-src/handoff-bridge", options: {...} }. It is a local
+# plugin package with its own dependencies (@opencode/plugin plus the
+# OpenTUI/solid peers for its ./tui entry), resolved from its own node_modules -
+# so it needs its own install step here.
+echo "Installing handoff-bridge plugin deps (plugin-src/handoff-bridge)..."
+if ! ( cd "$CONFIG_DIR/plugin-src/handoff-bridge" && npm install --no-audit --no-fund ); then
+  echo "WARNING: failed to install handoff-bridge plugin deps; the plugin will not load." >&2
+else
+  echo "OK: handoff-bridge plugin deps installed."
+fi
+
+# --- notebook plugin package (plugin-src/notebook) ---
+# Registered in opencode.jsonc "plugins" as "./plugin-src/notebook". It is a
+# local plugin package with its own dependency (@opencode/plugin), resolved
+# from its own node_modules - so it needs its own install step here. The
+# lockfile is intentionally not generated (--no-package-lock), so the live
+# tree stays clean.
+echo "Installing notebook plugin deps (plugin-src/notebook)..."
+if ! ( cd "$CONFIG_DIR/plugin-src/notebook" && npm install --no-audit --no-fund --no-package-lock ); then
+  echo "WARNING: failed to install notebook plugin deps; the plugin will not load." >&2
+else
+  echo "OK: notebook plugin deps installed."
+fi
+
+# --- tool-diet plugin package (plugin-src/tool-diet) ---
+# Registered in opencode.jsonc "plugins" as "./plugin-src/tool-diet". It is a
+# local plugin package with its own dependency (@opencode/plugin), resolved
+# from its own node_modules - so it needs its own install step here. The
+# lockfile is intentionally not generated (--no-package-lock), so the live
+# tree stays clean.
+echo "Installing tool-diet plugin deps (plugin-src/tool-diet)..."
+if ! ( cd "$CONFIG_DIR/plugin-src/tool-diet" && npm install --no-audit --no-fund --no-package-lock ); then
+  echo "WARNING: failed to install tool-diet plugin deps; the plugin will not load." >&2
+else
+  echo "OK: tool-diet plugin deps installed."
 fi
 
 # --- kernel plugin package (plugin-src/kernel) ---
@@ -367,30 +437,32 @@ if [ ! -f "$PROFILE_SRC" ]; then
   echo "WARNING: bin/opencode-profile missing at $PROFILE_SRC - profile management unavailable." >&2
 else
   chmod +x "$PROFILE_SRC"
-  # Prefer ~/.local/bin (common user PATH); fall back to /usr/local/bin if writable.
-  for candidate in "$HOME/.local/bin" "/usr/local/bin"; do
-    if [ -d "$candidate" ] && [ -w "$candidate" ]; then
-      # Drop a stale 'oc' launcher symlink, but only when it points at this
-      # config's own bin/oc (never remove an unrelated file). Both sides are
-      # canonicalized so a symlinked config dir still matches.
-      if [ -L "$candidate/oc" ] && \
-        [ "$(readlink -f "$candidate/oc" 2>/dev/null)" = "$(readlink -f "$CONFIG_DIR/bin/oc" 2>/dev/null)" ]; then
-        rm -f "$candidate/oc"
-        echo "OK: removed stale 'oc' launcher symlink from $candidate."
+  if [ "$PATH_LINKS" = "1" ]; then
+    # Prefer ~/.local/bin (common user PATH); fall back to /usr/local/bin if writable.
+    for candidate in "$HOME/.local/bin" "/usr/local/bin"; do
+      if [ -d "$candidate" ] && [ -w "$candidate" ]; then
+        # Drop a stale 'oc' launcher symlink, but only when it points at this
+        # config's own bin/oc (never remove an unrelated file). Both sides are
+        # canonicalized so a symlinked config dir still matches.
+        if [ -L "$candidate/oc" ] && \
+          [ "$(readlink -f "$candidate/oc" 2>/dev/null)" = "$(readlink -f "$CONFIG_DIR/bin/oc" 2>/dev/null)" ]; then
+          rm -f "$candidate/oc"
+          echo "OK: removed stale 'oc' launcher symlink from $candidate."
+        fi
+        ln -sf "$PROFILE_SRC" "$candidate/opencode-profile"
+        echo "OK: 'opencode-profile' symlinked into $candidate."
+        if [ -f "$PROGRESS_SRC" ]; then
+          ln -sf "$PROGRESS_SRC" "$candidate/opencode-progress"
+          echo "OK: 'opencode-progress' symlinked into $candidate."
+        fi
+        break
       fi
-      ln -sf "$PROFILE_SRC" "$candidate/opencode-profile"
-      echo "OK: 'opencode-profile' symlinked into $candidate."
-      if [ -f "$PROGRESS_SRC" ]; then
-        ln -sf "$PROGRESS_SRC" "$candidate/opencode-progress"
-        echo "OK: 'opencode-progress' symlinked into $candidate."
-      fi
-      break
+    done
+    if [ ! -e "$HOME/.local/bin/opencode-profile" ] && [ ! -e "/usr/local/bin/opencode-profile" ]; then
+      echo "NOTE: no writable PATH dir found for 'opencode-profile' symlink." >&2
+      echo "  Create ~/.local/bin (mkdir -p ~/.local/bin) and add it to PATH, then re-run." >&2
+      echo "  Or invoke directly: $PROFILE_SRC" >&2
     fi
-  done
-  if [ ! -e "$HOME/.local/bin/opencode-profile" ] && [ ! -e "/usr/local/bin/opencode-profile" ]; then
-    echo "NOTE: no writable PATH dir found for 'opencode-profile' symlink." >&2
-    echo "  Create ~/.local/bin (mkdir -p ~/.local/bin) and add it to PATH, then re-run." >&2
-    echo "  Or invoke directly: $PROFILE_SRC" >&2
   fi
 fi
 
@@ -406,25 +478,30 @@ PROFILE_EOF
   echo "OK: created default profile overlay."
 fi
 
-# --- tier overlays ---
-# Tier-managed profiles author tiers.json; their opencode.jsonc overlay is
-# GENERATED from it. Regenerate every tier-managed overlay so no launch reads a
+# --- role overlays ---
+# Role-managed profiles author roles.json; their opencode.jsonc overlay is
+# GENERATED from it. Regenerate every role-managed overlay so no launch reads a
 # stale expansion (the profile-switcher plugin only applies pins from the
 # overlay). A sync failure aborts the bootstrap.
-echo "Syncing tier-managed profile overlays..."
-node "$CONFIG_DIR/scripts/tiers-sync.mjs" --all
+echo "Syncing role-managed profile overlays..."
+node "$CONFIG_DIR/scripts/roles-sync.mjs" --all
 
 # --- kernel/debugger runtime prerequisites ---
 # The kernel plugin needs a host Python with jupyter_client, a kernel
 # interpreter with ipykernel, Node >= 22, and npx. The check installs nothing;
 # it reports what is missing and how to fix it. Warnings (debugpy, ptrace,
 # mcp-debugger adapters) do not fail the bootstrap; hard failures do.
-echo "Checking kernel/debugger runtime prerequisites ..."
-if ! "$CONFIG_DIR/scripts/check-runtime.sh"; then
-  echo "ERROR: kernel/debugger prerequisites are missing (see above)." >&2
-  echo "  Install ipykernel/jupyter_client in the target env, or run the check" >&2
-  echo "  against a specific env: scripts/check-runtime.sh --python <env>/bin/python" >&2
-  exit 1
+# Only run the check when the kernel plugin is enabled in opencode.jsonc.
+if grep -q '^[[:space:]]*"\./plugin-src/kernel"' "$CONFIG_DIR/opencode.jsonc"; then
+  echo "Checking kernel/debugger runtime prerequisites ..."
+  if ! "$CONFIG_DIR/scripts/check-runtime.sh"; then
+    echo "ERROR: kernel/debugger prerequisites are missing (see above)." >&2
+    echo "  Install ipykernel/jupyter_client in the target env, or run the check" >&2
+    echo "  against a specific env: scripts/check-runtime.sh --python <env>/bin/python" >&2
+    exit 1
+  fi
+else
+  echo "Kernel plugin disabled in opencode.jsonc: skipping kernel/debugger runtime check."
 fi
 
 echo "=== bootstrap complete ==="

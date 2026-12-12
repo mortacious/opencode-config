@@ -1,0 +1,17 @@
+{
+  "alwaysLoad": ["STATUS.md", "QUESTIONS.md"],
+  "injectFor": ["orchestrator", "analyst"],
+  "maxInjectedTokens": 2000,
+  "budgets": {
+    "lab-notebook/STATUS.md": 40,
+    "lab-notebook/QUESTIONS.md": 80,
+    "lab-notebook/PRIORITIES.md": 30,
+    "lab-notebook/CLAIMS.md": 120,
+    "lab-notebook/experiments/*.md": 200,
+    "lab-notebook/findings/*.md": 120,
+    "lab-notebook/plans/*.md": 150,
+    ".plans/*.md": 80
+  },
+  "maxLineLength": { "lab-notebook/STATUS.md": 200, "lab-notebook/QUESTIONS.md": 200 },
+  "changelogRotateAfterLines": 300
+}

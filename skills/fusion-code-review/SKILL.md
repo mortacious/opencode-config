@@ -1,6 +1,7 @@
 ---
 name: fusion-code-review
 description: Use when auditing a completed change or diff before it is reported done or committed - verifying correctness, scope, security, and consistency against the stated plan, and reporting findings as blocker / concern / nit with file:line and a concrete fix. Do not use for critiquing a plan before implementation (use plan-review), or for applying fixes yourself.
+disable-model-invocation: true
 ---
 
 # Fusion Code Review

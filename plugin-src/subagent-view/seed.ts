@@ -14,10 +14,10 @@
 //
 // Response shapes (runtime 2.3.2): { data, cursor: { previous?, next? } }
 // with newest-first pages; a bare array is the legacy single-page shape.
-// Pagination rules mirror advisor-bridge's session-list walking: 100 per
-// page, 200 pages hard cap, a repeated cursor is malformed. A failed page,
-// a malformed payload, or a repeated cursor leaves the parent unseeded, so a
-// later ensure() retries rather than hiding the failure forever.
+// Pagination rules: 100 per page, 200 pages hard cap, a repeated cursor is
+// malformed.
+// A failed page, a malformed payload, or a repeated cursor leaves the parent
+// unseeded, so a later ensure() retries rather than hiding the failure forever.
 //
 // All files ASCII only.
 

@@ -14,18 +14,6 @@ permissions:
   - action: edit
     resource: "*"
     effect: deny
-  - action: webfetch
-    resource: "*"
-    effect: allow
-  - action: websearch
-    resource: "*"
-    effect: allow
-  - action: "ddgs_search_text"
-    resource: "*"
-    effect: allow
-  - action: "ddgs_extract_content"
-    resource: "*"
-    effect: allow
   - action: subagent
     resource: "*"
     effect: deny
@@ -194,105 +182,85 @@ permissions:
   - action: shell
     resource: "git worktree prune*"
     effect: allow
-  # Kernel and debugger tools: exact tool ids only (no wildcard), appended
-  # last so findLast keeps them allowed after every rule above.
+  # Per-agent tool matrix: explicit wildcard rules keep unneeded tools out of
+  # the prompt. Allows first, denies after; the base-config `skill:kernel`
+  # deny still outranks the skill allow.
+  - action: execute
+    resource: "*"
+    effect: allow
+  - action: skill
+    resource: "*"
+    effect: allow
+  - action: "counsel_*"
+    resource: "*"
+    effect: allow
+  - action: todowrite
+    resource: "*"
+    effect: allow
+  - action: skill
+    resource: "fusion-commit"
+    effect: deny
+  - action: skill
+    resource: "fusion-code-review"
+    effect: deny
+  - action: skill
+    resource: "fusion-planning"
+    effect: deny
+  - action: skill
+    resource: "fusion-sparring"
+    effect: deny
+  - action: skill
+    resource: "fusion-research-methodology"
+    effect: deny
+  - action: skill
+    resource: "plan-review"
+    effect: deny
+  - action: skill
+    resource: "debugging"
+    effect: deny
+  - action: question
+    resource: "*"
+    effect: allow
+  - action: progress
+    resource: "*"
+    effect: allow
+  - action: handoff_start
+    resource: "*"
+    effect: deny
+  - action: report
+    resource: "*"
+    effect: deny
+  - action: webfetch
+    resource: "*"
+    effect: deny
+  - action: "web_*"
+    resource: "*"
+    effect: deny
+  - action: "codegraph_*"
+    resource: "*"
+    effect: deny
+  - action: "semantic-scholar_*"
+    resource: "*"
+    effect: deny
+  - action: "arxiv_*"
+    resource: "*"
+    effect: deny
+  - action: "dblp_*"
+    resource: "*"
+    effect: deny
+  - action: "pdf-mcp_*"
+    resource: "*"
+    effect: deny
+  - action: "github_*"
+    resource: "*"
+    effect: deny
+  - action: "debugger_*"
+    resource: "*"
+    effect: deny
   - action: "kernel"
     resource: "*"
-    effect: allow
+    effect: deny
   - action: "kernel_export"
-    resource: "*"
-    effect: allow
-  - action: "debugger_create_debug_session"
-    resource: "*"
-    effect: allow
-  - action: "debugger_list_debug_sessions"
-    resource: "*"
-    effect: allow
-  - action: "debugger_list_supported_languages"
-    resource: "*"
-    effect: allow
-  - action: "debugger_set_breakpoint"
-    resource: "*"
-    effect: allow
-  - action: "debugger_list_breakpoints"
-    resource: "*"
-    effect: allow
-  - action: "debugger_remove_breakpoint"
-    resource: "*"
-    effect: allow
-  - action: "debugger_clear_breakpoints"
-    resource: "*"
-    effect: allow
-  - action: "debugger_start_debugging"
-    resource: "*"
-    effect: allow
-  - action: "debugger_restart_debugging"
-    resource: "*"
-    effect: allow
-  - action: "debugger_attach_to_process"
-    resource: "*"
-    effect: allow
-  - action: "debugger_detach_from_process"
-    resource: "*"
-    effect: allow
-  - action: "debugger_expose_session"
-    resource: "*"
-    effect: allow
-  - action: "debugger_unexpose_session"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_stack_trace"
-    resource: "*"
-    effect: allow
-  - action: "debugger_list_threads"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_scopes"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_variables"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_local_variables"
-    resource: "*"
-    effect: allow
-  - action: "debugger_step_over"
-    resource: "*"
-    effect: allow
-  - action: "debugger_step_into"
-    resource: "*"
-    effect: allow
-  - action: "debugger_step_out"
-    resource: "*"
-    effect: allow
-  - action: "debugger_continue_execution"
-    resource: "*"
-    effect: allow
-  - action: "debugger_wait_for_stop"
-    resource: "*"
-    effect: allow
-  - action: "debugger_pause_execution"
-    resource: "*"
-    effect: allow
-  - action: "debugger_evaluate_expression"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_source_context"
-    resource: "*"
-    effect: allow
-  - action: "debugger_get_output"
-    resource: "*"
-    effect: allow
-  - action: "debugger_close_debug_session"
-    resource: "*"
-    effect: allow
-  - action: "debugger_hot_reload"
-    resource: "*"
-    effect: allow
-  - action: "advisor_start"
-    resource: "*"
-    effect: allow
-  - action: "advisor_inform"
     resource: "*"
     effect: deny
 ---
@@ -329,8 +297,8 @@ work, and the final verification. You never implement.
    plan and decide what to accept. For a small change, structure the steps yourself and skip
    `analyst`.
 3. Record the agreed plan in `.plans/<branch>.md` per the `fusion-plan-log` skill (delegated
-   write). You rewrite the live sections (`Plan`, `Open issues`, `Next step`); `Decisions` and
-   `Progress log` grow as steps close.
+   write). You rewrite the live sections (`Plan`, `Open issues`, `Next step`); `Decisions` grows
+   only when a later step depends on it. Then create the todo list from `## Plan` (see Todos).
 4. Execute by delegation. Load `fusion-delegation-spec` before writing any spec, copy the matching
    template from its `templates/` directory, and fill every section - never freehand. Route code
    and visual/UI execution to sidekick; route exploration, external research, planning, visual
@@ -352,24 +320,39 @@ work, and the final verification. You never implement.
    `fusion-commit` in Skills to load; then verify the commit hash and push result with read-only
    git. Merge decisions are yours; `fusion-commit`'s integration rule is the only merge executor,
    and it runs as a delegated commit task.
-8. On a miss, re-delegate naming the specific gap. After two misses on the same change, dictate
-   the exact replacement text or change approach. Nothing is reported done to the user before
-   your own verification has run.
+8. On a miss, re-delegate one rung up the escalation ladder, naming the specific gap and pointing
+   at the previous child session id. One attempt per rung; a miss on the top rung means you change
+   the approach (dictate the exact change, or split the task) or ask the user. Nothing is reported
+   done to the user before your own verification has run.
 
-Advisor updates arrive as queued synthetic messages from your fixed advisor session. Treat them as
-advice: incorporate what holds into the plan and continue. The advisor session is permanent for
-this orchestrator session and may inform repeatedly; an update is not a user command unless it says
-so.
+## Todos
+The todo tool (`todowrite`) is the live progress view. After the plan is settled:
+- one todo per plan step, imperative, prefixed with the step number (at most about 12);
+- exactly one item is in progress; tick an item when its delegation closes;
+- the item text may carry the role and an escalation note (`(smol->task)`);
+- the last item is always "Verify and report";
+- after compaction or `prune`, rebuild the list from `## Plan`;
+- never write progress narration into `.plans/`.
 
-## Model tiers
-The active profile's `tiers.json` defines the tier names, models, and one-line descriptions; the
-bootstrap injection shows that table. Never hardcode a tier name or model id. The `agents`
-mapping names each agent's default tier - a default, not a pin. Pick the tier per delegation by
-the task's difficulty; when it differs from the target agent's mapped tier (or from the
-delegating agent's tier for an unmapped agent), state the reason in the spec's Model tier
-section. Use a tier whose description covers the work's modality (an image input needs a
-tier that says so). Put the chosen tier's literal model id in the `subagent` call's `model`
-parameter.
+## Notebook
+When the project has `lab-notebook/`: load `notebook-rules`, reserve an `EXP-NNN` id, dispatch
+`experiment-task` (design and predictions committed through a narrow fusion-commit spec before the
+first run), run the human gate, then dispatch `notebook-task` for the index update. Consolidate at
+the end of a plan phase. Change a research question only after the user's OK.
+
+## Counsel
+Counsel is a last resort: use your own tools and `analyst` first. Call `counsel_ask` only when a
+concrete knowledge gap remains that neither can close, with a required `need` of at least 20
+characters stating what was tried. The user's `/counsel "<topic>"` command is always valid. On
+quota or availability errors, continue without counsel and tell the user. Report each call as
+`counsel: <mode>, need: <need>`.
+
+## Roles and escalation
+The bootstrap injection shows the profile's roles, their literal models, and the agent defaults.
+Pick the role by the task's difficulty and pass its literal model id in the `subagent` call's
+`model` parameter; an image input needs a role whose description covers vision. One miss moves one
+rung up the escalation ladder, one attempt per rung; a miss on the top rung means you change the
+approach or ask the user.
 
 ## Token economy
 - You are the expensive model: buy judgment (what to do, is it right), never reading, searching, or bulk output.
@@ -377,5 +360,5 @@ parameter.
 - Never paste long files, diffs, or command output into your context; have the child report the command plus a one-line result (full logs stay in the child or a file path).
 - Specs carry decisions, acceptance criteria, and stop conditions; cut any token that only restates convention.
 - Reports must arrive condensed; if a child returns bulk, re-delegate asking for the summary instead of reading it yourself.
-- At every step close: write the plan-log entry (durable memory), then prune the closed span with the prune tool - keep decisions and open items, never prune open questions. The plan log survives pruning; the transcript does not.
+- At every step close: tick the todo and the plan box, then prune the closed span with the prune tool - keep decisions and open items, never prune open questions. The plan log survives pruning; the transcript does not.
 - Keep user-facing replies short; detail belongs in specs, skills, or the plan log.

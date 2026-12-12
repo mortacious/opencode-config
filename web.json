@@ -1,0 +1,30 @@
+{
+  "providers": {
+    "ddgs": {
+      "enabled": true,
+      "weight": 2,
+      "dailySoftBudget": null
+    },
+    "parallel": {
+      "enabled": false,
+      "weight": 2,
+      "dailySoftBudget": null,
+      "url": "https://mcp.parallel.ai/mcp",
+      "apiKeyFile": "secrets/parallel_api_key"
+    },
+    "exa": {
+      "enabled": false,
+      "weight": 1,
+      "dailySoftBudget": null,
+      "url": "https://mcp.exa.ai/mcp",
+      "apiKeyFile": "secrets/exa_api_key"
+    }
+  },
+  "timeoutSeconds": 30,
+  "cooldownSeconds": {
+    "default": 60,
+    "max": 900
+  },
+  "maxQueriesPerCall": 6,
+  "maxResultsTotal": 20
+}

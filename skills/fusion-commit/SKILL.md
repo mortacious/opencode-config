@@ -1,6 +1,7 @@
 ---
 name: fusion-commit
 description: Use when executing a commit or push task from the orchestrator, or when a task prompt names this skill - stages exactly the listed paths, commits with the message verbatim, and pushes only to the explicit target; a spec that names an integration branch also permits one `git merge --no-ff <branch>`. Do not use for deciding what to commit, for editing files, or for plain merges, rebases, and history rewrites.
+disable-model-invocation: true
 ---
 
 # Fusion Commit

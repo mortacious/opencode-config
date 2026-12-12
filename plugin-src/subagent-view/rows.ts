@@ -33,6 +33,36 @@ export function splitRows<T extends StatusRow>(
   return { active, past };
 }
 
+// A row that can carry an ask reason. The sidebar's row shape adds the
+// optional `reason` for a pending permission or form ask.
+export interface ReasonRow extends StatusRow {
+  readonly sessionID: string;
+  readonly reason?: string;
+}
+
+// Overlay pending permission/form asks onto the server's rows. A row with a
+// reason becomes "waiting" and carries the reason, whatever status the
+// tracker reported (an ask blocks a child even while its execution is still
+// marked running); a row without a reason keeps its status, and a waiting
+// row that already carried a reason keeps it. Returns a new array; the input
+// rows are never mutated.
+export function applyAsks<T extends ReasonRow>(
+  rows: readonly T[],
+  reasons: ReadonlyMap<string, string>
+): Array<T & { readonly reason?: string }> {
+  const out: Array<T & { readonly reason?: string }> = [];
+  for (const row of rows) {
+    const existing = typeof row.reason === "string" && row.reason ? row.reason : undefined;
+    const reason = reasons.get(row.sessionID) ?? existing;
+    if (reason) {
+      out.push({ ...row, status: "waiting", reason });
+    } else {
+      out.push(row);
+    }
+  }
+  return out;
+}
+
 // Rendered content height in lines: two lines per visible row plus the
 // single-line past control. The control renders whenever there is a past row:
 // collapsed it is the last content line, expanded it sits at the active/past

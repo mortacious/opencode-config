@@ -4,8 +4,8 @@
   "small_model": "opencode-go/deepseek-v4.1-flash#max",
   // Single entrypoint: the built-in build/plan primaries are disabled below.
   "default_agent": "orchestrator",
-  "websearch": { "provider": "exa" },
-  "experimental": { "subagent_depth": 2 },
+  "websearch": false,
+  "experimental": { "subagent_depth": 2, "todo": true },
   "plugins": [
     {
       "package": "opencode-dcp@2.0.5",
@@ -19,14 +19,18 @@
     "./plugin-src/fusion-audit",
     "./plugin-src/fusion-bootstrap",
     "./plugin-src/fusion-channel",
-    {
-      "package": "./plugin-src/advisor-bridge",
-      "options": { "agent": "advisor", "titlePrefix": "Advisor: " }
-    },
     // Temporarily disabled 2026-12-07: the kernel plugin crashes; re-enable by uncommenting the line below.
     // "./plugin-src/kernel",
     "./plugin-src/profile-switcher",
     "./plugin-src/subagent-view",
+    {
+      "package": "./plugin-src/handoff-bridge",
+      "options": {
+        "agent": "handoff",
+        "successorAgent": "orchestrator",
+        "titlePrefix": "Handoff: "
+      }
+    },
     {
       "package": "./plugin-src/subagent-cap",
       "options": {
@@ -34,7 +38,9 @@
         "profiles": { "cheap-local": 3 }
       }
     },
-    "./plugin-src/progress"
+    "./plugin-src/progress",
+    "./plugin-src/tool-diet",
+    "./plugin-src/notebook"
   ],
   // lsp: dropped in v2 port - not a documented v2 top-level key
   // Local configuration/state/cache directories under ~ are readable; other
@@ -70,10 +76,6 @@
     { "action": "read", "resource": "**/.env*", "effect": "deny" },
     // DCP `prune` tool: permissions evaluate findLast with session/global rules after agent rules, so this allow outranks agent tool denies.
     { "action": "prune", "resource": "*", "effect": "allow" },
-    // Fusion channel tool: global/session rules evaluate last, so this allow works inside blanket-deny shells.
-    { "action": "report", "resource": "*", "effect": "allow" },
-    // Progress tool (plugin-src/progress): same findLast rationale - the allow sits in the last tool-allow position so it outranks agent-level denies.
-    { "action": "progress", "resource": "*", "effect": "allow" },
     // Kernel skill hidden from the catalog while its plugin is disabled (2026-12-07); remove together with the plugin re-enable.
     { "action": "skill", "resource": "kernel", "effect": "deny" }
   ],
@@ -110,9 +112,9 @@
         "command": ["{env:HOME}/.config/opencode/.venv/bin/mcp-dblp"],
         "disabled": false
       },
-      "ddgs": {
+      "web": {
         "type": "local",
-        "command": ["{env:HOME}/.config/opencode/.venv-ddgs/bin/ddgs", "mcp"],
+        "command": ["{env:HOME}/.config/opencode/bin/mcp-web"],
         "disabled": false
       },
       "pdf-mcp": {
@@ -133,6 +135,11 @@
         "type": "local",
         "command": ["npx", "-y", "@debugmcp/mcp-debugger@0.26.0", "stdio", "--log-level", "error"],
         "disabled": false
+      },
+      "counsel": {
+        "type": "local",
+        "command": ["{env:HOME}/.config/opencode/bin/mcp-counsel"],
+        "disabled": false
       }
     }
   },
@@ -144,9 +151,8 @@
     "analyst": {
       "model": "opencode-go/deepseek-v4.1-flash#max"
     },
-    // read-only mode:all advisor; claude-agent is an auth-store integration, not a providers block
-    "advisor": {
-      "model": "claude-agent/opus"
+    "handoff": {
+      "model": "opencode-go/deepseek-v4.1-flash#max"
     },
     // Dedicated primaries replace the built-ins: disabled removes them from
     // the agent list and the TUI picker (opencode 2.3.2).
@@ -181,6 +187,7 @@
           // unlike glm-5.3-flash, this route accepts native reasoning_effort, so variants set it directly
           "variants": [
             { "id": "max", "settings": { "reasoningEffort": "max" } },
+            { "id": "high", "settings": { "reasoningEffort": "high" } },
             { "id": "none", "settings": { "reasoningEffort": "none" } }
           ]
         },

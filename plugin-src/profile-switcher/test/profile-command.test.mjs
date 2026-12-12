@@ -31,10 +31,10 @@ function makeDeps(overrides = {}) {
           { agent: "orchestrator", model: "m/one" },
           { agent: "sidekick", model: "m/two" },
         ],
-        tiers: [
-          { tier: "high", model: "m/one" },
-          { tier: "medium", model: "m/two" },
-          { tier: "low", model: "m/three" },
+        roles: [
+          { role: "high", model: "m/one" },
+          { role: "medium", model: "m/two" },
+          { role: "low", model: "m/three" },
         ],
       };
     },
@@ -87,21 +87,21 @@ test("list reports the active profile and the available names", async () => {
   );
 });
 
-test("current reports agent and tier counts", async () => {
+test("current reports agent and role counts", async () => {
   const { deps } = makeDeps();
   assert.equal(
     await runProfileCommand("/profile current", deps),
-    "profile: active=demo; agents=2; tiers=3"
+    "profile: active=demo; agents=2; roles=3"
   );
 });
 
-test("current reports tiers=none when the profile authors no tiers", async () => {
+test("current reports roles=none when the profile authors no roles", async () => {
   const { deps } = makeDeps({
     current: async () => ({ active: "demo", agents: [] }),
   });
   assert.equal(
     await runProfileCommand("/profile current", deps),
-    "profile: active=demo; agents=0; tiers=none"
+    "profile: active=demo; agents=0; roles=none"
   );
 });
 
@@ -118,14 +118,14 @@ test("set surfaces the switch failure message", async () => {
   const { deps } = makeDeps({
     switchProfile: async () => ({
       ok: false,
-      code: "tiers_sync_failed",
-      message: "tier sync failed for beta: invalid tiers.json",
-      data: { name: "beta", output: "invalid tiers.json" },
+      code: "roles_sync_failed",
+      message: "role sync failed for beta: invalid roles.json",
+      data: { name: "beta", output: "invalid roles.json" },
     }),
   });
   assert.equal(
     await runProfileCommand("/profile set beta", deps),
-    "profile: tier sync failed for beta: invalid tiers.json"
+    "profile: role sync failed for beta: invalid roles.json"
   );
 });
 

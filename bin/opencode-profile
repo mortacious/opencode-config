@@ -218,17 +218,17 @@ profile_list() {
   done
 }
 
-# Switch-time tier sync. A tier-managed profile (profiles/<name>/tiers.json)
-# has a GENERATED overlay, so regenerate it from the authored tiers before a
-# switch applies - the same sync the launcher used to run. Non-tier profiles
+# Switch-time role sync. A role-managed profile (profiles/<name>/roles.json)
+# has a GENERATED overlay, so regenerate it from the authored roles before a
+# switch applies - the same sync the launcher used to run. Non-role profiles
 # have nothing to sync. The script's own stderr carries the error output.
-sync_tiers_for_switch() {
+sync_roles_for_switch() {
   local name="$1"
-  if [ ! -f "$PROFILES_DIR/$name/tiers.json" ]; then
+  if [ ! -f "$PROFILES_DIR/$name/roles.json" ]; then
     return 0
   fi
-  if ! node "$CONFIG_DIR/scripts/tiers-sync.mjs" --profile "$name"; then
-    echo "Tier sync failed for profile: $name (profile not switched)" >&2
+  if ! node "$CONFIG_DIR/scripts/roles-sync.mjs" --profile "$name"; then
+    echo "Role sync failed for profile: $name (profile not switched)" >&2
     return 1
   fi
   return 0
@@ -266,10 +266,10 @@ profile_switch() {
     echo "No such profile: $name (run 'opencode-profile list')" >&2
     exit 1
   fi
-  # Regenerate a tier-managed profile's GENERATED overlay from its authored
-  # tiers before the switch applies. Runs before any state write, so a failed
+  # Regenerate a role-managed profile's GENERATED overlay from its authored
+  # roles before the switch applies. Runs before any state write, so a failed
   # sync leaves .active-profile untouched and the switch refused.
-  if ! sync_tiers_for_switch "$name"; then
+  if ! sync_roles_for_switch "$name"; then
     exit 1
   fi
   read_active_state
@@ -365,10 +365,10 @@ profile_add() {
   local overlay="$PROFILES_DIR/$name/opencode.jsonc"
   if [ -n "$src" ] && [ -f "$PROFILES_DIR/$src/opencode.jsonc" ]; then
     cp "$PROFILES_DIR/$src/opencode.jsonc" "$overlay"
-    # A tier-managed source makes the clone tier-managed too: copy the
+    # A role-managed source makes the clone role-managed too: copy the
     # authored mapping and regenerate the overlay below from it.
-    if [ -f "$PROFILES_DIR/$src/tiers.json" ]; then
-      cp "$PROFILES_DIR/$src/tiers.json" "$PROFILES_DIR/$name/tiers.json"
+    if [ -f "$PROFILES_DIR/$src/roles.json" ]; then
+      cp "$PROFILES_DIR/$src/roles.json" "$PROFILES_DIR/$name/roles.json"
     fi
   else
     cat > "$overlay" <<'PROFILE_EOF'
@@ -379,24 +379,24 @@ PROFILE_EOF
   fi
 
   if [ -n "$model" ]; then
-    if [ -f "$PROFILES_DIR/$name/tiers.json" ]; then
-      # Tier-managed profile: retarget every tier entry, then regenerate the
-      # overlay from tiers.json. Per-agent pin rewriting no longer applies:
+    if [ -f "$PROFILES_DIR/$name/roles.json" ]; then
+      # role-managed profile: retarget every role entry, then regenerate the
+      # overlay from roles.json. Per-agent pin rewriting no longer applies:
       # the overlay is generated and is never edited directly.
-      local tiers="$PROFILES_DIR/$name/tiers.json"
-      # tiers.json values are AUTHORED objects ({model, description}); replace
+      local roles="$PROFILES_DIR/$name/roles.json"
+      # roles.json values are AUTHORED objects ({model, description}); replace
       # only the model, keeping every description and adding a model when a
-      # tier has none. Replacing the whole value with a bare string would make
-      # the file invalid for tiers-sync.
-      if ! jq --arg model "$model" '.tiers |= with_entries(.value |= (.model = $model))' \
-        "$tiers" > "$tiers.tmp"; then
-        rm -f "$tiers.tmp"
-        echo "Failed to rewrite $tiers" >&2
+      # role has none. Replacing the whole value with a bare string would make
+      # the file invalid for roles-sync.
+      if ! jq --arg model "$model" '.roles |= with_entries(.value |= (.model = $model))' \
+        "$roles" > "$roles.tmp"; then
+        rm -f "$roles.tmp"
+        echo "Failed to rewrite $roles" >&2
         exit 1
       fi
-      mv "$tiers.tmp" "$tiers"
-      if ! node "$CONFIG_DIR/scripts/tiers-sync.mjs" --profile "$name"; then
-        echo "Tier sync failed for profile: $name" >&2
+      mv "$roles.tmp" "$roles"
+      if ! node "$CONFIG_DIR/scripts/roles-sync.mjs" --profile "$name"; then
+        echo "Role sync failed for profile: $name" >&2
         exit 1
       fi
     else
@@ -412,11 +412,11 @@ PROFILE_EOF
       ' "$overlay.tmp" > "$overlay"
       rm -f "$overlay.tmp"
     fi
-  elif [ -f "$PROFILES_DIR/$name/tiers.json" ]; then
-    # Clone of a tier-managed profile without a swap: regenerate the clone's
-    # overlay from its copied tiers.json instead of trusting the source copy.
-    if ! node "$CONFIG_DIR/scripts/tiers-sync.mjs" --profile "$name"; then
-      echo "Tier sync failed for profile: $name" >&2
+  elif [ -f "$PROFILES_DIR/$name/roles.json" ]; then
+    # Clone of a role-managed profile without a swap: regenerate the clone's
+    # overlay from its copied roles.json instead of trusting the source copy.
+    if ! node "$CONFIG_DIR/scripts/roles-sync.mjs" --profile "$name"; then
+      echo "Role sync failed for profile: $name" >&2
       exit 1
     fi
   fi

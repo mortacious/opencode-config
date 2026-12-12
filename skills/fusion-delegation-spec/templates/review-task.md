@@ -22,6 +22,8 @@ _Critique <plan X> before execution / audit <diff Y> against <plan Z> before com
 
 _Contract the reviewer should check the change against, or "none - judge against stated intent"._
 
+- Notebook (when `lab-notebook/` exists): the experiment record matches the run outputs, and the predictions predate the results in git order.
+
 ## Constraints
 
 <!-- Review boundaries: what is in scope for the review, what is deliberately out of scope, and the severity vocabulary. -->
@@ -50,13 +52,13 @@ _Expected: <what the output should show>._
 - `fusion-code-review`
 - `plan-review` (plan critique only)
 
-## Model tier
+## Role
 
-<!-- REQUIRED: a tier name from the injected tier table - the target agent's mapped tier unless the work is clearly harder or cheaper; add a Reason line when it differs. Name a tier only from that table. -->
+<!-- REQUIRED: a role from the injected role table. Default: the target agent's mapped role. Use the role whose description fits the work; an image input needs a role whose description covers it. -->
 
-- Tier: the target agent's mapped tier unless the work is clearly harder or cheaper
-- Model override: `<provider>/<model>` from the injected table, or "none - default"
-- Reason (only when the tier differs from the target agent's mapped default): <one line>
+- Role: <role name from the table>
+- Model: <literal model id of that role from the table>
+- Attempt: <1 | escalated from <role> because <one-line gap>>
 
 ## Report contract
 

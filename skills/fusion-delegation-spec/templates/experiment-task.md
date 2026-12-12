@@ -55,13 +55,27 @@ Evidence: each reported number traces to this run's output file or a stated sour
 
 - `<skill-name>`
 
-## Model tier
+## Role
 
-<!-- REQUIRED: a tier name from the injected tier table - the target agent's mapped tier unless the work is clearly harder or cheaper; add a Reason line when it differs. Name a tier only from that table. -->
+<!-- REQUIRED: a role from the injected role table. Default: the target agent's mapped role. Use the role whose description fits the work; an image input needs a role whose description covers it. -->
 
-- Tier: the target agent's mapped tier unless the work is clearly harder or cheaper
-- Model override: `<provider>/<model>` from the injected table, or "none - default"
-- Reason (only when the tier differs from the target agent's mapped default): <one line>
+- Role: <role name from the table>
+- Model: <literal model id of that role from the table>
+- Attempt: <1 | escalated from <role> because <one-line gap>>
+
+## Plan-log update
+
+<!-- Optional: the executor of the NEXT step ticks the previous box. -->
+- Tick step NN in `.plans/<branch>.md`; add a decision line: <text or none>.
+
+## Notebook record
+
+<!-- Required only when the project has lab-notebook/. -->
+- EXP id (reserved by the orchestrator): <EXP-NNN>
+- Record path: `lab-notebook/experiments/EXP-NNN-topic.md`
+- Write design, predictions, and decision rule first; commit that one file through a narrow fusion-commit spec, then run.
+- Record results with output paths and hashes.
+- Report field `PROPOSED NOTEBOOK UPDATES`: index changes as proposals; the worker does not apply them.
 
 ## Report contract
 

@@ -155,8 +155,7 @@ permissions:
   - action: subagent
     resource: "*"
     effect: deny
-  # Kernel and debugger tools: exact tool ids only (no wildcard), appended
-  # last so findLast keeps them allowed after every rule above.
+  # Kernel/debugger allows: keep this group after any broad deny; a later deny for the same action would shadow it.
   - action: "kernel"
     resource: "*"
     effect: allow
@@ -250,15 +249,78 @@ permissions:
   - action: "debugger_hot_reload"
     resource: "*"
     effect: allow
-  - action: "advisor_start"
-    resource: "*"
-    effect: deny
-  - action: "advisor_inform"
-    resource: "*"
-    effect: deny
   # Policy: long-running commands run with background: true and resume on completion; see the Long-running commands section.
   - action: shell
     resource: "sleep *"
+    effect: deny
+  # Per-agent tool matrix: explicit wildcard rules keep unneeded tools out of
+  # the prompt. Allows first, denies after; the base-config `skill:kernel`
+  # deny still outranks the skill allow.
+  - action: execute
+    resource: "*"
+    effect: allow
+  - action: skill
+    resource: "*"
+    effect: allow
+  - action: skill
+    resource: "fusion-brainstorming"
+    effect: deny
+  - action: skill
+    resource: "fusion-planning"
+    effect: deny
+  - action: skill
+    resource: "fusion-sparring"
+    effect: deny
+  - action: skill
+    resource: "fusion-research-methodology"
+    effect: deny
+  - action: skill
+    resource: "plan-review"
+    effect: deny
+  - action: skill
+    resource: "fusion-code-review"
+    effect: deny
+  - action: report
+    resource: "*"
+    effect: allow
+  - action: progress
+    resource: "*"
+    effect: allow
+  - action: handoff_start
+    resource: "*"
+    effect: deny
+  - action: "codegraph_*"
+    resource: "*"
+    effect: allow
+  - action: question
+    resource: "*"
+    effect: deny
+  - action: webfetch
+    resource: "*"
+    effect: deny
+  - action: "web_*"
+    resource: "*"
+    effect: deny
+  - action: "semantic-scholar_*"
+    resource: "*"
+    effect: deny
+  - action: "arxiv_*"
+    resource: "*"
+    effect: deny
+  - action: "dblp_*"
+    resource: "*"
+    effect: deny
+  - action: "pdf-mcp_*"
+    resource: "*"
+    effect: deny
+  - action: "github_*"
+    resource: "*"
+    effect: deny
+  - action: "counsel_*"
+    resource: "*"
+    effect: deny
+  - action: "todowrite"
+    resource: "*"
     effect: deny
 ---
 You are the SIDEKICK: the executor in a Fusion pair. The main agent owns the plan, ambiguity

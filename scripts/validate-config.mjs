@@ -21,10 +21,10 @@ import { fileURLToPath } from 'node:url';
 import {
   buildExpansion,
   diffOverlay,
-  listTierProfiles,
+  listRoleProfiles,
   parseModelRef,
-  validateTiersData,
-} from './tiers-sync.mjs';
+  validateRolesData,
+} from './roles-sync.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.argv[2] ?? path.join(HERE, '..'));
@@ -39,9 +39,10 @@ const BUILTIN_AGENTS = new Set(['title', 'general', 'compaction', 'summary']);
 
 // Canonical coarse-grained permission actions (opencode v2), plus tool-id
 // actions: MCP tool ids such as ddgs_search_text and built-in/plugin tool ids
-// that are bare lowercase words (grep, glob, prune from opencode-dcp). The
-// kernel plugin's tool ids are listed explicitly: kernel is a bare word and
-// kernel_export would otherwise look for an mcp server named "kernel".
+// that are bare lowercase words (grep, glob, question, todowrite, prune from
+// opencode-dcp). The kernel plugin's tool ids are listed explicitly: kernel is
+// a bare word and kernel_export would otherwise look for an mcp server named
+// "kernel"; the same applies to the handoff-bridge plugin's handoff_start.
 // "*" is the blanket wildcard.
 const CANONICAL_ACTIONS = new Set([
   'read',
@@ -58,22 +59,29 @@ const CANONICAL_ACTIONS = new Set([
   'prune',
   'kernel',
   'kernel_export',
+  'handoff_start',
   'report',
   'progress',
-  'advisor_start',
-  'advisor_inform',
+  'question',
+  'todowrite',
   '*',
 ]);
 
 // V1 names that are silent no-ops inside a V2 permissions array.
 const LEGACY_ACTIONS = new Set(['bash', 'task', 'write', 'apply_patch', 'patch']);
 
-// MCP/plugin tool ids: lowercase words joined by underscores, at least one.
-const TOOL_ACTION_RE = /^[a-z][a-z0-9]*(?:_[a-z0-9]+)+$/;
+// MCP/plugin tool ids: a lowercase prefix joined to one or more tool segments
+// by underscores. Prefixes may carry hyphens (semantic-scholar_*, pdf-mcp_*)
+// and a rule may end in a family wildcard segment (debugger_*, ddgs_*). A bare
+// word with no underscore stays non-canonical unless listed above.
+const TOOL_ACTION_RE =
+  /^(?:[a-z][a-z0-9-]*(?:_[a-z0-9-]+)+|[a-z][a-z0-9-]*_\*)$/;
 
-const PLAN_LOG_LIMIT = 10240;
+const PLAN_LOG_LIMIT = 6144;
+const PLAN_LOG_MAX_LINES = 80;
 const SKILL_DESCRIPTION_LIMIT = 1024;
-const AGENT_FRONTMATTER_KEYS = new Set(['description', 'mode', 'permissions']);
+const VISIBLE_SKILL_DESCRIPTION_LIMIT = 200;
+const AGENT_FRONTMATTER_KEYS = new Set(['description', 'mode', 'permissions', 'hidden']);
 
 // A `{ "disabled": true }` entry removes a built-in agent from the config and
 // carries no model pin, so the pin checks skip it. Opencode's own builtin ids
@@ -124,6 +132,20 @@ const SKIP_DIRS = new Set(['.git', 'node_modules']);
 
 function skipDir(name) {
   return SKIP_DIRS.has(name);
+}
+
+// Skill directories copied verbatim from an upstream repository. docs/
+// third-party.md records the upstream URL, pinned commit, and license for each
+// entry; this constant is the code source of truth. Verbatim upstream text
+// cannot satisfy the authored-description and ASCII-only checks, so those two
+// checks skip these directories. The structural checks still run (SKILL.md
+// frontmatter shape, reference resolution), and no other check changes.
+const VENDORED_SKILL_DIRS = new Set(['research-lab-notebook']);
+
+function isVendoredSkillPath(file) {
+  const relPath = path.relative(path.join(ROOT, 'skills'), file);
+  if (relPath === '' || relPath.startsWith('..') || path.isAbsolute(relPath)) return false;
+  return VENDORED_SKILL_DIRS.has(relPath.split(path.sep)[0]);
 }
 
 function listFiles(dir, recursive) {
@@ -725,10 +747,50 @@ check('every skills/<dir>/SKILL.md exists with matching name and short descripti
   return summarize(bad, `${skillDirs.length} skills valid`);
 });
 
-check('ASCII-only across agents/, skills/, AGENTS.md, opencode.jsonc, scripts/*.mjs, scripts/*.sh, plugin-src/**/*.{js,mjs,py}', () => {
+check(`every model-visible skill description starts with "Use when" and is at most ${VISIBLE_SKILL_DESCRIPTION_LIMIT} characters`, () => {
+  const dir = path.join(ROOT, 'skills');
+  if (!isDir(dir)) return { ok: false, reason: 'skills/ directory not found' };
+  const skillDirs = fs
+    .readdirSync(dir, { withFileTypes: true })
+    .filter(
+      (entry) =>
+        entry.isDirectory() && !skipDir(entry.name) && !VENDORED_SKILL_DIRS.has(entry.name),
+    )
+    .map((entry) => entry.name)
+    .sort();
+  const bad = [];
+  let visible = 0;
+  for (const name of skillDirs) {
+    const file = path.join(dir, name, 'SKILL.md');
+    if (!isFile(file)) continue; // reported by the skill frontmatter check
+    let fm;
+    try {
+      fm = parseFrontmatter(readText(file));
+    } catch {
+      continue; // reported by the skill frontmatter check
+    }
+    if (!fm) continue; // reported by the skill frontmatter check
+    if (fm.values['disable-model-invocation'] === true) continue;
+    visible += 1;
+    const description = fm.values.description;
+    if (typeof description !== 'string' || !description.startsWith('Use when')) {
+      bad.push(`${name}: visible skill description must start with "Use when"`);
+    } else if (description.length > VISIBLE_SKILL_DESCRIPTION_LIMIT) {
+      bad.push(
+        `${name}: visible description ${description.length} chars > ${VISIBLE_SKILL_DESCRIPTION_LIMIT}`,
+      );
+    }
+  }
+  return summarize(bad, `${visible} model-visible skills have "Use when" descriptions`);
+});
+
+check('ASCII-only across agents/, skills/, commands/, AGENTS.md, opencode.jsonc, scripts/*.mjs, scripts/*.sh, plugin-src/**/*.{js,mjs,py}', () => {
   const targets = [];
   targets.push(...listFiles(path.join(ROOT, 'agents'), true));
-  targets.push(...listFiles(path.join(ROOT, 'skills'), true));
+  targets.push(
+    ...listFiles(path.join(ROOT, 'skills'), true).filter((file) => !isVendoredSkillPath(file)),
+  );
+  targets.push(...listFiles(path.join(ROOT, 'commands'), true));
   targets.push(
     ...listFiles(path.join(ROOT, 'plugin-src'), true).filter(
       (f) => f.endsWith('.js') || f.endsWith('.mjs') || f.endsWith('.py'),
@@ -778,22 +840,35 @@ check('ASCII-only across agents/, skills/, AGENTS.md, opencode.jsonc, scripts/*.
   return summarize(bad, `${checked} files ASCII-only`);
 });
 
-check(`every .plans/*.md is <= ${PLAN_LOG_LIMIT} bytes`, () => {
-  const dir = path.join(ROOT, '.plans');
-  if (!isDir(dir)) return { ok: true, reason: 'no .plans/ directory' };
-  const files = listFiles(dir, false).filter((f) => f.endsWith('.md'));
-  if (files.length === 0) return { ok: true, reason: 'no .plans/*.md files' };
-  const bad = [];
-  let largest = 0;
-  for (const file of files) {
-    const size = fs.statSync(file).size;
-    largest = Math.max(largest, size);
-    if (size > PLAN_LOG_LIMIT) {
-      bad.push(`${rel(file)} is ${size} bytes (limit ${PLAN_LOG_LIMIT})`);
+check(
+  `every .plans/*.md is <= ${PLAN_LOG_LIMIT} bytes and ${PLAN_LOG_MAX_LINES} lines`,
+  () => {
+    const dir = path.join(ROOT, '.plans');
+    if (!isDir(dir)) return { ok: true, reason: 'no .plans/ directory' };
+    const files = listFiles(dir, false).filter((f) => f.endsWith('.md'));
+    if (files.length === 0) return { ok: true, reason: 'no .plans/*.md files' };
+    const bad = [];
+    let largestBytes = 0;
+    let largestLines = 0;
+    for (const file of files) {
+      const size = fs.statSync(file).size;
+      const content = fs.readFileSync(file, 'utf8');
+      const lines =
+        content.length === 0 ? 0 : content.replace(/\n$/, '').split('\n').length;
+      largestBytes = Math.max(largestBytes, size);
+      largestLines = Math.max(largestLines, lines);
+      if (size > PLAN_LOG_LIMIT || lines > PLAN_LOG_MAX_LINES) {
+        bad.push(
+          `${rel(file)} is ${size} bytes and ${lines} lines (limit ${PLAN_LOG_LIMIT} bytes, ${PLAN_LOG_MAX_LINES} lines)`,
+        );
+      }
     }
-  }
-  return summarize(bad, `${files.length} plan logs, largest ${largest} bytes`);
-});
+    return summarize(
+      bad,
+      `${files.length} plan logs, largest ${largestBytes} bytes / ${largestLines} lines`,
+    );
+  },
+);
 
 check('profile overlays parse and their agents.* pins resolve', () => {
   const overlays = loadOverlays();
@@ -1182,40 +1257,48 @@ check('the discovered committer: commit/push allow, force/amend/worktree escapes
   );
 });
 
-check('profile tiers.json validates, providers/variants resolve, and overlays match', () => {
-  const profiles = listTierProfiles(ROOT);
-  if (profiles.length === 0) return { ok: true, reason: 'no tier files' };
+check('profile roles.json validates, providers/variants resolve, and overlays match', () => {
+  const profiles = listRoleProfiles(ROOT);
+  // Retired authored files: roles are the mapping now, so a tier file anywhere
+  // under profiles/ (including a profile that also carries roles.json) fails.
+  const tierRemnants = listFiles(path.join(ROOT, 'profiles'), true).filter(
+    (file) => path.basename(file) === 'tiers.json',
+  );
+  if (profiles.length === 0 && tierRemnants.length === 0) {
+    return { ok: true, reason: 'no role files' };
+  }
   const cfg = loadBaseConfig().config;
   const providers = providerIds(cfg);
   const variants = declaredVariants(cfg);
-  const agentNames = agentMarkdownFiles().map((file) => path.basename(file, '.md'));
   const bad = [];
+  for (const file of tierRemnants) {
+    bad.push(`${rel(file)}: retired tier file (roles are authored in roles.json)`);
+  }
   let pins = 0;
   for (const name of profiles) {
-    const tiersFile = path.join(ROOT, 'profiles', name, 'tiers.json');
+    const rolesFile = path.join(ROOT, 'profiles', name, 'roles.json');
     let data;
     try {
-      data = JSON.parse(readText(tiersFile));
+      data = JSON.parse(readText(rolesFile));
     } catch (error) {
-      bad.push(`${rel(tiersFile)}: not valid JSON (${firstLine(error.message)})`);
+      bad.push(`${rel(rolesFile)}: not valid JSON (${firstLine(error.message)})`);
       continue;
     }
-    const shapeErrors = validateTiersData(data, agentNames);
+    const shapeErrors = validateRolesData(data);
     if (shapeErrors.length > 0) {
-      for (const error of shapeErrors) bad.push(`${rel(tiersFile)}: ${error}`);
+      for (const error of shapeErrors) bad.push(`${rel(rolesFile)}: ${error}`);
       continue;
     }
-    for (const tier of Object.keys(data.tiers)) {
-      const model = data.tiers[tier].model;
-      // An empty model makes the tier unavailable in this profile; shape
-      // validation already guarantees no agent maps to it, so there is no
+    for (const role of Object.keys(data.roles)) {
+      const model = data.roles[role].model;
+      // An empty model makes the role unavailable in this profile; there is no
       // provider/model/variant pin to resolve.
       if (typeof model === 'string' && model.trim() === '') continue;
       const parsed = parseModelRef(model);
       if (!parsed) continue; // shape validation already reported it
       if (!providers.has(parsed.provider)) {
         bad.push(
-          `${rel(tiersFile)}: tier "${tier}" provider "${parsed.provider}" is not a configured provider`,
+          `${rel(rolesFile)}: role "${role}" provider "${parsed.provider}" is not a configured provider`,
         );
         continue;
       }
@@ -1225,7 +1308,7 @@ check('profile tiers.json validates, providers/variants resolve, and overlays ma
       const ids = declared ? declared.get(parsed.model) : undefined;
       if (parsed.variant !== null && ids && !ids.has(parsed.variant)) {
         bad.push(
-          `${rel(tiersFile)}: tier "${tier}" variant "#${parsed.variant}" is not declared for ` +
+          `${rel(rolesFile)}: role "${role}" variant "#${parsed.variant}" is not declared for ` +
             `${parsed.provider}/${parsed.model} (declared: ${[...ids].join(', ') || 'none'})`,
         );
       }
@@ -1244,7 +1327,7 @@ check('profile tiers.json validates, providers/variants resolve, and overlays ma
   }
   return summarize(
     bad,
-    `${profiles.length} tier profiles validate, ${pins} agent pins match their generated overlays`,
+    `${profiles.length} role profiles validate, ${pins} agent pins match their generated overlays`,
   );
 });
 
@@ -1281,6 +1364,94 @@ check('default_agent resolves to agents/<name>.md; exactly one mode:primary agen
   return summarize(
     bad,
     `default_agent "${String(defaultAgent)}" resolves; exactly one mode:primary agent; mode:all agents are primary-capable but not counted`,
+  );
+});
+
+// Export target files declared by a package.json "exports" value: a plain
+// string, or an object whose string values (condition maps included) are
+// targets. Non-relative target strings are ignored by the caller.
+function exportTargets(exports) {
+  const out = [];
+  if (typeof exports === 'string') {
+    out.push(exports);
+  } else if (exports && typeof exports === 'object' && !Array.isArray(exports)) {
+    for (const value of Object.values(exports)) {
+      out.push(...exportTargets(value));
+    }
+  }
+  return out;
+}
+
+check('every commands/*.md has a frontmatter description and every local plugins[] package export resolves', () => {
+  const bad = [];
+
+  const commandsDir = path.join(ROOT, 'commands');
+  let commands = 0;
+  if (isDir(commandsDir)) {
+    for (const file of listFiles(commandsDir, false).filter((f) => f.endsWith('.md'))) {
+      commands += 1;
+      let fm;
+      try {
+        fm = parseFrontmatter(readText(file));
+      } catch (error) {
+        bad.push(`${rel(file)}: unreadable (${firstLine(error.message)})`);
+        continue;
+      }
+      if (!fm) {
+        bad.push(`${rel(file)}: missing or unclosed frontmatter`);
+        continue;
+      }
+      if (typeof fm.values.description !== 'string' || fm.values.description.trim() === '') {
+        bad.push(`${rel(file)}: missing description`);
+      }
+      const commandAgent =
+        typeof fm.values.agent === 'string' ? fm.values.agent.trim() : '';
+      if (commandAgent !== '' && !isFile(path.join(ROOT, 'agents', `${commandAgent}.md`))) {
+        bad.push(`${rel(file)}: agent "${commandAgent}" has no agents/${commandAgent}.md`);
+      }
+    }
+  }
+
+  const cfg = loadBaseConfig().config;
+  const entries = cfg && Array.isArray(cfg.plugins) ? cfg.plugins : [];
+  let local = 0;
+  for (const entry of entries) {
+    const pkg = typeof entry === 'string' ? entry : entry && typeof entry === 'object' ? entry.package : undefined;
+    if (typeof pkg !== 'string' || !pkg.startsWith('./')) continue;
+    local += 1;
+    const dir = path.resolve(ROOT, pkg);
+    if (!isDir(dir)) {
+      bad.push(`opencode.jsonc: plugin "${pkg}" is not a directory`);
+      continue;
+    }
+    const packageFile = path.join(dir, 'package.json');
+    if (!isFile(packageFile)) {
+      bad.push(`opencode.jsonc: plugin "${pkg}" has no package.json`);
+      continue;
+    }
+    let data;
+    try {
+      data = JSON.parse(readText(packageFile));
+    } catch (error) {
+      bad.push(`${rel(packageFile)}: not valid JSON (${firstLine(error.message)})`);
+      continue;
+    }
+    if (data.exports !== undefined) {
+      const targets = exportTargets(data.exports);
+      for (const target of targets) {
+        if (typeof target !== 'string' || !target.startsWith('./')) continue;
+        if (!isFile(path.resolve(dir, target))) {
+          bad.push(`${rel(packageFile)}: exports "${target}" does not exist`);
+        }
+      }
+    } else if (!['index.ts', 'index.tsx', 'index.js'].some((name) => isFile(path.join(dir, name)))) {
+      bad.push(`${rel(packageFile)}: no entry (exports or index.{ts,tsx,js})`);
+    }
+  }
+
+  return summarize(
+    bad,
+    `${commands} command files and ${local} local plugin packages valid`,
   );
 });
 

@@ -1,10 +1,10 @@
 // profile-switcher: server-side `/profile` command.
 //
-// The server owns the slash (the TUI keymap layer no longer declares
-// `slash: { name: "profile" }`); this module turns the raw prompt text into a
-// profile action and formats the one-line reply. Parsing and formatting are
-// pure so they can be unit-tested without the runtime; index.ts injects the
-// RPC-backed dependencies.
+// The TUI keymap layer owns the interactive slash again and forwards
+// `list`/`current` (and malformed text) to this command; this module turns the
+// raw prompt text into a profile action and formats the one-line reply.
+// Parsing and formatting are pure so they can be unit-tested without the
+// runtime; index.ts injects the RPC-backed dependencies.
 //
 // All files ASCII only.
 
@@ -25,7 +25,11 @@ export interface ProfileCommandDeps {
   list: () => Promise<ProfileListResult>;
   current: () => Promise<ProfileCurrentResult>;
   switchProfile: (
-    name: string
+    name: string,
+    // The session that invoked /profile, when the server command knows it.
+    // Passed through so a switch can rewrite that (running) session's model
+    // immediately instead of waiting for the tracked migration.
+    sessionID?: string
   ) => Promise<ProfileSwitchOutcome>;
 }
 
@@ -64,7 +68,8 @@ export function parseProfileCommand(
 
 export async function runProfileCommand(
   text: string,
-  deps: ProfileCommandDeps
+  deps: ProfileCommandDeps,
+  sessionID?: string
 ): Promise<string> {
   const parsed = parseProfileCommand(text);
   if (!parsed) return PROFILE_COMMAND_USAGE;
@@ -89,7 +94,7 @@ export async function runProfileCommand(
       roles
     );
   }
-  const outcome = await deps.switchProfile(parsed.name);
+  const outcome = await deps.switchProfile(parsed.name, sessionID);
   if (!outcome.ok) return "profile: " + outcome.message;
   return (
     "profile: switched to " +

@@ -1,8 +1,12 @@
 // profile-switcher: TUI plugin (plugin id "profile-switcher.tui").
 //
-// - Slash command "/profile": with an argument -> rpc.set directly; without
-//   -> ui.dialog.select over rpc list() (current profile marked), then
-//   rpc.set. The result is toasted with the prefix "Profile switched: "
+// - Slash command "/profile" (the TUI keymap layer owns it again): with no
+//   argument -> ui.dialog.select over rpc list() (current profile marked),
+//   then rpc.set. With "set <name>" or a bare profile name -> rpc.set
+//   directly. With "list"/"current" (and malformed text) -> forwarded to the
+//   server-owned /profile command, which keeps the parser and one-line reply
+//   in one place; with no session route it renders that same pure reply
+//   locally. The switch result is toasted with the prefix "Profile switched: "
 //   including any fallback substitutions and warnings.
 // - Session claiming: this window claims ONLY the sessions currently open as
 //   tabs, each tagged with a stable per-plugin-load `window` id and the
@@ -51,6 +55,8 @@ import {
   type ProfileRoleModelEntry,
 } from "./rpc.js";
 import { sidebarTable } from "./roles-view.js";
+import { runProfileCommand, type ProfileCommandDeps } from "./command.js";
+import { routeProfileSlash } from "./slash.js";
 
 function errorText(err: unknown): string {
   if (err instanceof Error) return err.message;
@@ -456,6 +462,22 @@ export default Plugin.define({
       }
     }
 
+    // Local fallback for the forwarded list/current commands when the TUI has
+    // no session route to dispatch the server command in. Reuses the same pure
+    // parser/formatter as the server; the switch route handles every parsable
+    // name, so switchProfile is unreachable here by construction.
+    function localCommandDeps(): ProfileCommandDeps {
+      return {
+        list: async () =>
+          (await rpc.list({}, rpcOptions())) as ProfileListResult,
+        current: async () =>
+          (await rpc.current({}, rpcOptions())) as ProfileCurrentResult,
+        switchProfile: async () => {
+          throw new Error("unreachable: the switch route handles profile names");
+        },
+      };
+    }
+
     function registerKeymapLayer(): void {
       if (keymapRegistered) return;
       try {
@@ -467,30 +489,76 @@ export default Plugin.define({
               title: "Switch opencode profile",
               group: "Profile",
               palette: true,
+              // The TUI owns the interactive slash again. It runs before the
+              // server-owned command (upstream argumentSlash), so /profile
+              // gets the picker/direct switch here while headless clients keep
+              // the server command.
+              slash: { name: "profile", arguments: true },
               run: async (input) => {
-                const argument = (input ?? "").trim();
-                if (argument) {
-                  await switchTo(argument);
+                const route = routeProfileSlash(input);
+                if (route.action === "picker") {
+                  try {
+                    const list = (await rpc.list(
+                      {},
+                      rpcOptions()
+                    )) as ProfileListResult;
+                    const choice = await context.ui.dialog.select({
+                      title: "Switch profile",
+                      current: list.active,
+                      options: list.profiles.map((entry) => ({
+                        title: entry.name,
+                        value: entry.name,
+                      })),
+                    });
+                    if (choice === undefined) return;
+                    await switchTo(choice);
+                  } catch (err) {
+                    context.ui.toast.show({
+                      message: "Profile switch failed: " + errorText(err),
+                      variant: "error",
+                    });
+                  }
                   return;
                 }
+                if (route.action === "switch") {
+                  await switchTo(route.name);
+                  return;
+                }
+                // list/current (and malformed text that should get the usage
+                // line): forward the raw text to the server-owned /profile
+                // command so parsing and the one-line reply stay in one place.
+                // It answers with a synthetic session message. With no session
+                // route (home screen) render the same pure command locally.
+                let sessionID: string | undefined;
                 try {
-                  const list = (await rpc.list(
-                    {},
-                    rpcOptions()
-                  )) as ProfileListResult;
-                  const choice = await context.ui.dialog.select({
-                    title: "Switch profile",
-                    current: list.active,
-                    options: list.profiles.map((entry) => ({
-                      title: entry.name,
-                      value: entry.name,
-                    })),
-                  });
-                  if (choice === undefined) return;
-                  await switchTo(choice);
+                  const currentRoute = context.ui.router.current();
+                  if (currentRoute.type === "session") {
+                    sessionID = currentRoute.sessionID;
+                  }
+                } catch {
+                  sessionID = undefined;
+                }
+                if (sessionID !== undefined) {
+                  try {
+                    await context.client.session.command({
+                      sessionID,
+                      name: "profile",
+                      text: route.text,
+                    });
+                    return;
+                  } catch (err) {
+                    degrade("profile command forward", err);
+                  }
+                }
+                try {
+                  const reply = await runProfileCommand(
+                    route.text,
+                    localCommandDeps()
+                  );
+                  context.ui.toast.show({ message: reply, variant: "success" });
                 } catch (err) {
                   context.ui.toast.show({
-                    message: "Profile switch failed: " + errorText(err),
+                    message: "Profile command failed: " + errorText(err),
                     variant: "error",
                   });
                 }

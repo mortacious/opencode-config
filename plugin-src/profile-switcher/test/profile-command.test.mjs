@@ -157,3 +157,21 @@ test("unknown or extra arguments return the usage line without side effects", as
   assert.equal(calls.current, 0);
   assert.equal(calls.switches.length, 0);
 });
+
+test("set forwards the invoking session id to the switch", async () => {
+  const seen = [];
+  const { deps } = makeDeps({
+    switchProfile: async (name, sessionID) => {
+      seen.push({ name, sessionID });
+      return {
+        ok: true,
+        result: { active: name, applied: [], warnings: [] },
+      };
+    },
+  });
+  assert.equal(
+    await runProfileCommand("/profile set beta", deps, "ses_123"),
+    "profile: switched to beta; applied=0; warnings=0"
+  );
+  assert.deepEqual(seen, [{ name: "beta", sessionID: "ses_123" }]);
+});

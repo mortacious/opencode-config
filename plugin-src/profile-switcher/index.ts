@@ -101,6 +101,10 @@ import {
 } from "./command.js";
 import { readRoleBundle, type RoleBundle } from "./roles-view.js";
 import {
+  migrateInvokingSession,
+  type InvokingMigrationOutcome,
+} from "./invoking.js";
+import {
   Profile,
   type ProfileAgentModelEntry,
   type ProfileAppliedEntry,
@@ -662,6 +666,9 @@ export default Plugin.define({
         case "session.execution.interrupted": {
           const entry = tracked.get(sessionID);
           if (entry) entry.running = false;
+          // A profile switch invoked by this session may have been refused
+          // mid-turn; now that its execution ended, run the one-shot retry.
+          scheduleInvokingRetry(sessionID);
           return true;
         }
         default:
@@ -798,6 +805,19 @@ export default Plugin.define({
     let disposeCommand: (() => Promise<void>) | undefined;
     let reevalTimer: ReturnType<typeof setTimeout> | undefined;
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
+    // One-shot idle retries for the /profile-invoking session (a server
+    // command runs inside that session's turn, so its switchModel call can be
+    // refused while the turn is live). Keyed by session id; timers/registrations
+    // are cleared on cleanup.
+    const pendingInvokingRetries = new Map<
+      string,
+      {
+        previous: Map<string, string>;
+        next: Map<string, string>;
+        rescueBase?: Map<string, string>;
+      }
+    >();
+    const idleRetryTimers = new Set<ReturnType<typeof setTimeout>>();
     // Serialization guard for THIS plugin's rpc event emission. A subscriber
     // may synchronously call set()/populate(), whose handler emits again; a
     // second overlapping (or re-entrant) emit is not run concurrently. It is
@@ -995,6 +1015,115 @@ export default Plugin.define({
       });
     }
 
+    // Immediate migration for the session that invoked /profile. A server
+    // command executes inside that session's turn, so the tracked pass above
+    // skips it as running. A fresh session.get resolves its current
+    // agent/model (the tracker may be stale or may not cover it at all), then
+    // the pure planner applies the SAME prior-model consent gate. A refused
+    // mid-turn switch arms a ONE-SHOT retry that the tracked event loop fires
+    // when this session's execution ends; the retry re-fetches the session and
+    // re-runs the decision against fresh state, so a manual pick made while
+    // the turn ran is honored.
+    async function runInvokingSwitch(
+      sessionID: string,
+      pending: {
+        previous: Map<string, string>;
+        next: Map<string, string>;
+        rescueBase?: Map<string, string>;
+      },
+      allowDefer: boolean
+    ): Promise<InvokingMigrationOutcome> {
+      let agent: string | undefined;
+      let model: string | undefined;
+      try {
+        const info = await ctx.session.get({ sessionID });
+        agent = typeof info?.agent === "string" ? info.agent : undefined;
+        model = normalizeModelRef(
+          info?.model as
+            | { providerID?: unknown; id?: unknown; variant?: unknown }
+            | null
+            | undefined
+        );
+      } catch (err) {
+        log("warn", "invoking session lookup failed", {
+          sessionID,
+          error: errorText(err),
+        });
+        return { status: "failed", sessionID, error: errorText(err) };
+      }
+      const outcome = await migrateInvokingSession({
+        sessionID,
+        ...(agent !== undefined ? { agent } : {}),
+        ...(model !== undefined ? { model } : {}),
+        previous: pending.previous,
+        next: pending.next,
+        ...(pending.rescueBase !== undefined
+          ? { rescueBase: pending.rescueBase }
+          : {}),
+        switchModel: async (id, ref) => {
+          await ctx.session.switchModel({
+            sessionID: id,
+            model: Model.Ref.parse(ref),
+          });
+          // Reflect the new model immediately in the tracker, exactly like
+          // the tracked migration does.
+          const entry = tracked.get(id);
+          if (entry) entry.model = ref;
+        },
+        ...(allowDefer
+          ? {
+              registerIdleRetry: (id: string) =>
+                registerInvokingIdleRetry(id, pending),
+            }
+          : {}),
+      });
+      log(
+        outcome.status === "failed" ? "warn" : "info",
+        "invoking session model migration",
+        {
+          sessionID,
+          status: outcome.status,
+          ...(outcome.agent !== undefined ? { agent: outcome.agent } : {}),
+          ...(outcome.reason !== undefined ? { reason: outcome.reason } : {}),
+          ...(outcome.target !== undefined ? { model: outcome.target } : {}),
+          ...(outcome.error !== undefined ? { error: outcome.error } : {}),
+        }
+      );
+      return outcome;
+    }
+
+    // Arm a ONE-SHOT retry for a refused mid-turn switch. The tracked event
+    // loop calls scheduleInvokingRetry when this session's execution ends
+    // (succeeded/failed/interrupted), so no experimental hook is needed; the
+    // retry re-fetches the session and re-runs the full decision exactly once.
+    async function registerInvokingIdleRetry(
+      sessionID: string,
+      pending: {
+        previous: Map<string, string>;
+        next: Map<string, string>;
+        rescueBase?: Map<string, string>;
+      }
+    ): Promise<void> {
+      if (cleanedUp) throw new Error("plugin cleaned up");
+      pendingInvokingRetries.set(sessionID, pending);
+      log("info", "invoking session switch deferred until idle", { sessionID });
+    }
+
+    // Consume the one-shot deferral for a session whose execution ended. The
+    // retry runs on a zero-delay timer so the execution-end event itself is
+    // fully processed first; allowDefer=false makes a second refusal terminal.
+    function scheduleInvokingRetry(sessionID: string): void {
+      const pending = pendingInvokingRetries.get(sessionID);
+      if (!pending) return;
+      pendingInvokingRetries.delete(sessionID);
+      const timer = setTimeout(() => {
+        idleRetryTimers.delete(timer);
+        if (cleanedUp) return;
+        void runInvokingSwitch(sessionID, pending, false);
+      }, 0);
+      idleRetryTimers.add(timer);
+    }
+
     // Persist this instance's directory record into .active-profile (format
     // v1). Re-reads and re-parses the current file first so a concurrent write
     // by another location is not clobbered; carries the global record (fresh,
@@ -1077,6 +1206,10 @@ export default Plugin.define({
         emit: boolean;
         migrate?: boolean;
         rescue?: boolean;
+        // The session that invoked this switch (server /profile command). It
+        // runs inside that session's turn, so the tracked pass below skips it;
+        // the invoking pass migrates it outside the previous.size gate.
+        invokingSessionID?: string;
       }
     ): Promise<ProfileSetResult> {
       await refreshAvailability();
@@ -1137,6 +1270,33 @@ export default Plugin.define({
                 error: errorText(err),
               });
             });
+        }
+        // The invoking session is handled OUTSIDE both gates above: the
+        // server command runs inside its turn, so the tracked pass skips it as
+        // running and the previous.size > 0 guard would hide a fresh switch.
+        // Consent remains the prior-model check (previous target, or the
+        // base-config pin on an explicit rescue), so a manual pick is honored.
+        // Awaited so the command's one-line reply reports a switch that has
+        // already been attempted; a refused mid-turn switch only registers its
+        // idle retry here.
+        if (opts.invokingSessionID) {
+          try {
+            await runInvokingSwitch(
+              opts.invokingSessionID,
+              {
+                previous,
+                next: captured,
+                ...(opts.rescue ? { rescueBase: baseModels } : {}),
+              },
+              true
+            );
+          } catch (err) {
+            log("warn", "invoking session switch failed", {
+              profile: name,
+              sessionID: opts.invokingSessionID,
+              error: errorText(err),
+            });
+          }
         }
       }
       let warnings = [...parsed.warnings, ...resolved.warnings];
@@ -1381,7 +1541,10 @@ export default Plugin.define({
       };
     }
 
-    async function switchProfile(name: unknown): Promise<ProfileSwitchOutcome> {
+    async function switchProfile(
+      name: unknown,
+      invokingSessionID?: string
+    ): Promise<ProfileSwitchOutcome> {
       if (typeof name !== "string" || !isSafeProfileName(name)) {
         return {
           ok: false,
@@ -1423,6 +1586,9 @@ export default Plugin.define({
         emit: true,
         migrate: true,
         rescue: true,
+        ...(typeof invokingSessionID === "string" && invokingSessionID
+          ? { invokingSessionID }
+          : {}),
       });
       // runtimeActive now came from this set, not from launch detection.
       launchSuppressed = false;
@@ -1651,9 +1817,12 @@ export default Plugin.define({
     disposeRpc = () => rpcRegistration.dispose();
 
     // ---- server /profile command ---------------------------------------
-    // The TUI keymap command id "profile-switcher.switch" keeps its palette
-    // entry and dialog; only its slash registration is gone now that the
-    // server owns /profile and replies through the synthetic session message.
+    // The TUI keymap command id "profile-switcher.switch" owns the interactive
+    // slash again (`slash: { name: "profile", arguments: true }` in tui.tsx)
+    // and forwards list/current here; this server command stays registered so
+    // headless clients and the TUI's own forward path keep the same parser and
+    // one-line reply. It passes the invoking session id so a switch rewrites
+    // that (running) session's model immediately.
     const profileCommandDeps: ProfileCommandDeps = {
       list: listProfiles,
       current: currentProfile,
@@ -1676,7 +1845,11 @@ export default Plugin.define({
                     : "";
               let reply: string;
               try {
-                reply = await runProfileCommand(text, profileCommandDeps);
+                reply = await runProfileCommand(
+                  text,
+                  profileCommandDeps,
+                  invocation.sessionID
+                );
               } catch (err) {
                 log("warn", "profile command failed", {
                   error: errorText(err),
@@ -1902,6 +2075,11 @@ export default Plugin.define({
         clearTimeout(settleTimer);
         settleTimer = undefined;
       }
+      for (const timer of idleRetryTimers) {
+        clearTimeout(timer);
+      }
+      idleRetryTimers.clear();
+      pendingInvokingRetries.clear();
       try {
         controller.abort();
       } catch {

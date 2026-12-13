@@ -11,11 +11,13 @@ for both.
 
 Tools:
 
-- `ask(question, backend="lumo"|"claude", thinking=true, attachments, ...)`
-- `compare(question, thinking, attachments, ...)`
+- `ask(question, stance, backend="lumo"|"claude", thinking=true, attachments, ...)`
+- `compare(question, stance, thinking, attachments, ...)`
 - `status(refresh=true)`
 
 The MCP tool ids are `counsel_ask`, `counsel_compare` and `counsel_status`.
+
+Both `ask` and `compare` require `stance`: the caller's own current recommendation (non-empty after trim, at most 2000 characters). It is included in the backend prompt with an instruction to critique it rather than agree with it, and the usage log records only its length. Writing the position down first makes disagreement visible and keeps a plausible-sounding answer from becoming the only frame; a position that can be wrong beats an anchor.
 
 ## Lumo backend
 

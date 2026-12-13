@@ -1,8 +1,8 @@
 """Counsel MCP server.
 
 Tools:
-  ask(question, backend, thinking, paths, attachments, ...)
-  compare(question, thinking, paths, attachments, ...)
+  ask(question, stance, backend, thinking, paths, attachments, ...)
+  compare(question, stance, thinking, paths, attachments, ...)
   status(refresh)
 
 Two equal counsel backends: the official Lumo Code CLI and the official Claude
@@ -103,6 +103,17 @@ def validate_need(need) -> str | None:
     return None
 
 
+STANCE_MAX_CHARS = 2000
+
+
+def validate_stance(stance) -> str | None:
+    if not isinstance(stance, str) or not stance.strip():
+        return "invalid_stance"
+    if len(stance.strip()) > STANCE_MAX_CHARS:
+        return "invalid_stance"
+    return None
+
+
 def mode_prompt(config: dict, mode: str) -> str | None:
     modes = config.get("modes") if isinstance(config, dict) else None
     if isinstance(modes, dict) and mode in ("research", "advise"):
@@ -112,7 +123,7 @@ def mode_prompt(config: dict, mode: str) -> str | None:
     return None
 
 
-def record_usage(mode: str, backend: str, need: str) -> None:
+def record_usage(mode: str, backend: str, need: str, stance) -> None:
     try:
         USAGE_LOG.parent.mkdir(parents=True, exist_ok=True)
         entry = {
@@ -120,6 +131,7 @@ def record_usage(mode: str, backend: str, need: str) -> None:
             "mode": mode,
             "backend": backend,
             "need_length": len(need) if isinstance(need, str) else 0,
+            "stance_length": len(stance) if isinstance(stance, str) else 0,
         }
         with USAGE_LOG.open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry, separators=(",", ":")) + "\n")
@@ -348,8 +360,19 @@ def _image_mime(suffix: str) -> str:
     return f"image/{suffix}"
 
 
-def build_user_text(question: str, attachments: Attachments, access: Access) -> str:
+def stance_block(stance: str) -> str:
+    return (
+        "The primary's current position (critique it; do not merely agree):\n"
+        + stance.strip()
+    )
+
+
+def build_user_text(
+    question: str, attachments: Attachments, access: Access, stance: str | None = None
+) -> str:
     text = question.strip()
+    if isinstance(stance, str) and stance.strip():
+        text = stance_block(stance) + "\n\n" + text
     if access.dirs:
         text += "\n\nLocal directories available for reading: " + ", ".join(str(path) for path in access.dirs)
     if access.named_files:
@@ -737,6 +760,7 @@ class ResearchService:
         paths,
         attachments: list[str],
         tool: str,
+        stance: str | None = None,
     ) -> tuple[str, Access, Attachments, str]:
         if self._profile_denied(tool):
             raise ResearchError("disabled_by_profile", "this tool is denied by the workspace profile")
@@ -750,7 +774,7 @@ class ResearchService:
         for _, text in loaded.texts:
             if contains_secret(text):
                 raise ResearchError("refused_secret", "an attachment seems to contain a secret.")
-        user_text = build_user_text(question, loaded, access)
+        user_text = build_user_text(question, loaded, access, stance)
         return chosen, access, loaded, user_text
 
     def _execute(
@@ -779,10 +803,11 @@ class ResearchService:
         min_headroom_percent: int | None = None,
         stop_on_quota_warning: bool = False,
         system_prompt: str | None = None,
+        stance: str | None = None,
     ) -> str:
         try:
             chosen, access, loaded, user_text = self._prepare(
-                question, backend, [] if paths is None else paths, attachments or [], "ask"
+                question, backend, [] if paths is None else paths, attachments or [], "ask", stance=stance
             )
             if min_headroom_percent is not None and chosen == "claude":
                 low = self.quota.headroom_below(int(min_headroom_percent), refresh=True)
@@ -804,6 +829,7 @@ class ResearchService:
         min_headroom_percent: int | None = None,
         stop_on_quota_warning: bool = False,
         system_prompt: str | None = None,
+        stance: str | None = None,
     ) -> str:
         try:
             if self._profile_denied("compare"):
@@ -829,7 +855,7 @@ class ResearchService:
                     low = self.quota.headroom_below(int(min_headroom_percent), refresh=True)
                     if low is not None:
                         raise ResearchError("quota_low", low)
-                user_text = build_user_text(question, loaded, access)
+                user_text = build_user_text(question, loaded, access, stance)
                 reply = self._execute(
                     name, user_text, access, loaded, thinking, stop_on_quota_warning, system_prompt
                 )
@@ -1009,6 +1035,7 @@ async def ask(
     question: str,
     backend: str,
     need: str,
+    stance: str,
     mode: str = "research",
     thinking: bool = True,
     paths: list[str] | None = None,
@@ -1019,16 +1046,26 @@ async def ask(
 ) -> str:
     """Last resort: use only when your own tools and the analyst could not answer; state what was tried in need.
 
-    Ask the explicitly selected counsel backend one research question.
+    Ask the explicitly selected counsel backend one research question. Pass your
+    own current recommendation as stance; the backend is told to critique it.
     """
     chosen = backend if backend in ("lumo", "claude") else "lumo"
     try:
         if validate_need(need):
             return error_block(chosen, "need_required", "state what you tried and the missing knowledge (at least 20 characters)")
+        if validate_stance(stance):
+            return error_block(
+                chosen,
+                "invalid_stance",
+                "write your own recommendation first (2-4 lines, at most 2000 characters) and pass it as stance; "
+                "if you cannot state a position, do not ask",
+            )
+        if contains_secret(stance):
+            return error_block(chosen, "refused_secret", "the stance seems to contain a secret.")
         prompt = mode_prompt(load_config(), mode)
         if prompt is None:
             return error_block(chosen, "backend_error", "mode must be research or advise")
-        record_usage(mode, chosen, need)
+        record_usage(mode, chosen, need, stance)
         service = get_service()
         service.set_workspace(await resolve_workspace(ctx))
         return await asyncio.to_thread(
@@ -1041,6 +1078,7 @@ async def ask(
             min_headroom_percent,
             stop_on_quota_warning,
             system_prompt=prompt,
+            stance=stance,
         )
     except Exception as exc:
         return _tool_error(chosen, exc)
@@ -1050,6 +1088,7 @@ async def ask(
 async def compare(
     question: str,
     need: str,
+    stance: str,
     mode: str = "research",
     thinking: bool = True,
     paths: list[str] | None = None,
@@ -1060,15 +1099,25 @@ async def compare(
 ) -> str:
     """Last resort: use only when your own tools and the analyst could not answer; state what was tried in need.
 
-    Ask both enabled counsel backends and return two separated answers.
+    Ask both enabled counsel backends and return two separated answers. Pass your
+    own current recommendation as stance; the backends are told to critique it.
     """
     try:
         if validate_need(need):
             return error_block("lumo", "need_required", "state what you tried and the missing knowledge (at least 20 characters)")
+        if validate_stance(stance):
+            return error_block(
+                "lumo",
+                "invalid_stance",
+                "write your own recommendation first (2-4 lines, at most 2000 characters) and pass it as stance; "
+                "if you cannot state a position, do not ask",
+            )
+        if contains_secret(stance):
+            return error_block("lumo", "refused_secret", "the stance seems to contain a secret.")
         prompt = mode_prompt(load_config(), mode)
         if prompt is None:
             return error_block("lumo", "backend_error", "mode must be research or advise")
-        record_usage(mode, "compare", need)
+        record_usage(mode, "compare", need, stance)
         service = get_service()
         service.set_workspace(await resolve_workspace(ctx))
         return await asyncio.to_thread(
@@ -1080,6 +1129,7 @@ async def compare(
             min_headroom_percent,
             stop_on_quota_warning,
             system_prompt=prompt,
+            stance=stance,
         )
     except Exception as exc:
         return _tool_error("lumo", exc)

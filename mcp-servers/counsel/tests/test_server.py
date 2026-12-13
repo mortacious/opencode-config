@@ -277,6 +277,64 @@ class ServerTests(unittest.TestCase):
         self.service.research("q", backend="lumo", paths=[])
         self.assertIsNone(self.lumo.system_prompts[-1])
 
+    # -- stance precommit --------------------------------------------------
+
+    def test_stance_reaches_lumo_and_claude_prompts_before_question(self):
+        stance = "Ship the smaller change behind a flag."
+        for backend, stub in (("lumo", self.lumo), ("claude", self.claude)):
+            self.service.research(
+                "Should we ship the larger rewrite?", backend=backend, paths=[], stance=stance
+            )
+            prompt = stub.calls[-1]["text"]
+            self.assertIn(
+                "The primary's current position (critique it; do not merely agree):\n" + stance,
+                prompt,
+            )
+            self.assertLess(
+                prompt.index("The primary's current position"),
+                prompt.index("Should we ship the larger rewrite?"),
+            )
+
+    def test_stance_reaches_compare_prompts(self):
+        stance = "Ship the smaller change behind a flag."
+        self.service.research_compare("Should we ship the larger rewrite?", paths=[], stance=stance)
+        for stub in (self.lumo, self.claude):
+            self.assertIn(stance, stub.calls[-1]["text"])
+            self.assertIn("critique it; do not merely agree", stub.calls[-1]["text"])
+
+    def test_stance_is_stripped_in_prompt(self):
+        self.service.research("q", backend="lumo", paths=[], stance="  Ship it.  ")
+        prompt = self.lumo.calls[-1]["text"]
+        self.assertIn("do not merely agree):\nShip it.\n\nq", prompt)
+
+
+class StanceTests(unittest.TestCase):
+    def test_validate_stance_requires_a_non_empty_string(self):
+        self.assertEqual(server.validate_stance(None), "invalid_stance")
+        self.assertEqual(server.validate_stance(17), "invalid_stance")
+        self.assertEqual(server.validate_stance(""), "invalid_stance")
+        self.assertEqual(server.validate_stance("   "), "invalid_stance")
+        self.assertIsNone(server.validate_stance("ship it"))
+        self.assertIsNone(server.validate_stance("  " + "a" * 2000 + "  "))
+
+    def test_validate_stance_rejects_oversized(self):
+        self.assertIsNone(server.validate_stance("a" * 2000))
+        self.assertEqual(server.validate_stance("a" * 2001), "invalid_stance")
+
+    def test_ask_and_compare_refuse_empty_or_oversized_stance(self):
+        import asyncio
+
+        need = "a" * 20
+        cases = (
+            (server.ask, {"question": "q", "backend": "lumo"}),
+            (server.compare, {"question": "q"}),
+        )
+        for handler, kwargs in cases:
+            for bad in ("", "   ", "a" * 2001):
+                text = asyncio.run(handler(need=need, stance=bad, **kwargs))
+                self.assertIn("error: invalid_stance", text)
+                self.assertIn("write your own recommendation first", text)
+
 
 class NeedTests(unittest.TestCase):
     def test_validate_need_requires_twenty_characters(self):
@@ -309,16 +367,21 @@ class UsageLogTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "nested" / "logs" / "usage.jsonl"
             question = "what did I try and what knowledge am I missing"
+            stance = "ship the smaller change behind a flag"
             with mock.patch.object(server, "USAGE_LOG", path):
-                server.record_usage("research", "lumo", question)
+                server.record_usage("research", "lumo", question, stance)
             lines = path.read_text(encoding="utf-8").splitlines()
             self.assertEqual(len(lines), 1)
             entry = json.loads(lines[0])
-            self.assertEqual(set(entry), {"date", "mode", "backend", "need_length"})
+            self.assertEqual(
+                set(entry), {"date", "mode", "backend", "need_length", "stance_length"}
+            )
             self.assertEqual(entry["mode"], "research")
             self.assertEqual(entry["backend"], "lumo")
             self.assertEqual(entry["need_length"], len(question))
+            self.assertEqual(entry["stance_length"], len(stance))
             self.assertNotIn(question, lines[0])
+            self.assertNotIn(stance, lines[0])
             self.assertIsNotNone(datetime.fromisoformat(entry["date"]).tzinfo)
 
 
@@ -329,9 +392,13 @@ class WiringTests(unittest.TestCase):
         tools = asyncio.run(server.mcp.list_tools())
         self.assertEqual({tool.name for tool in tools}, {"ask", "compare", "status"})
         ask_tool = next(tool for tool in tools if tool.name == "ask")
+        compare_tool = next(tool for tool in tools if tool.name == "compare")
         properties = ask_tool.inputSchema["properties"]
         self.assertIn("backend", properties)
         self.assertIn("backend", ask_tool.inputSchema.get("required", []))
+        for name, tool in (("ask", ask_tool), ("compare", compare_tool)):
+            self.assertIn("stance", tool.inputSchema["properties"], name)
+            self.assertIn("stance", tool.inputSchema.get("required", []), name)
         self.assertNotIn("depth", properties)
         self.assertNotIn("ctx", properties)
 

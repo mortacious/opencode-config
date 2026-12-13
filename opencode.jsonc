@@ -23,14 +23,15 @@
     // "./plugin-src/kernel",
     "./plugin-src/profile-switcher",
     "./plugin-src/subagent-view",
-    {
-      "package": "./plugin-src/handoff-bridge",
-      "options": {
-        "agent": "handoff",
-        "successorAgent": "orchestrator",
-        "titlePrefix": "Handoff: "
-      }
-    },
+    // Deactivated 2026-12-13: /handoff is off; keep the package for a later removal decision.
+    // {
+    //   "package": "./plugin-src/handoff-bridge",
+    //   "options": {
+    //     "agent": "handoff",
+    //     "successorAgent": "orchestrator",
+    //     "titlePrefix": "Handoff: "
+    //   }
+    // },
     {
       "package": "./plugin-src/subagent-cap",
       "options": {

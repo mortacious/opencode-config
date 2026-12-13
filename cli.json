@@ -15,15 +15,5 @@
   },
   "debug": {
     "turn_tokens": "verbose"
-  },
-  "plugins": [
-    {
-      "package": "./plugin-src/handoff-bridge",
-      "options": {
-        "agent": "handoff",
-        "successorAgent": "orchestrator",
-        "titlePrefix": "Handoff: "
-      }
-    }
-  ]
+  }
 }

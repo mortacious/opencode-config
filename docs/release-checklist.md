@@ -119,7 +119,7 @@ Launch each agent in a fresh session and measure first-request input per plan 1.
 6. Run `./install.sh` in the live config (no `--no-path-links`); it installs counsel/web/ddgs deps and refreshes `bin/opencode-profile` on PATH.
 7. User: switch with `opencode-profile switch <name>` or `/profile`; confirm roles sync and the model pins.
 8. Verify MCP command paths now resolve to the live config: `bin/mcp-web`, `bin/mcp-counsel`, and the `opencode.jsonc` entries hardcode `{env:HOME}/.config/opencode`; restart the server.
-9. User: post-merge smoke - fresh session shows the role table, `/counsel` and `/handoff` exist, `websearch` is gone, and lab-notebook injection works in the pilot. Actually invoke `/handoff` and check the log for `handoff_start` registration; invoke `/counsel` and confirm its MCP tools resolve; confirm the log shows `[notebook] context hook registered`.
+9. User: post-merge smoke - fresh session shows the role table, `/counsel` exists, `websearch` is gone, and lab-notebook injection works in the pilot. The `/handoff` smoke item is skipped: the feature is deactivated 2026-12-13 (the command moved to `docs/deactivated/handoff.md` and the plugin registration is commented out), so `/handoff` and `handoff_start` are not expected. Invoke `/counsel` and confirm its MCP tools resolve; confirm the log shows `[notebook] context hook registered`.
 
 After merge, the orphaned ignored `plugin-src/advisor-bridge/node_modules/` can be removed.
 

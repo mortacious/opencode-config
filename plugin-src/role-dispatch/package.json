@@ -4,12 +4,19 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./index.js"
+    ".": "./index.js",
+    "./tui": "./tui.tsx"
   },
   "engines": {
     "node": ">=20"
   },
   "scripts": {
     "test": "node --test test/"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.0.21",
+    "@opentui/core": "0.5.14",
+    "@opentui/solid": "0.5.14",
+    "solid-js": "1.9.12"
   }
 }

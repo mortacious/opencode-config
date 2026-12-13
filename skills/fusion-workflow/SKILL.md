@@ -67,6 +67,7 @@ The todo tool is the live progress view; `.plans/` holds the plan and decisions.
 | Research project with lab-notebook/ | notebook-rules, experiment-task, notebook-task |
 | A repeated workflow that should become reusable | `reflect` |
 | Clarity refactor with no behavior change | `simplify` |
+| User-facing prose in the user's voice | `write-like-me` |
 | Profile, model, or role changes | `create-profile` |
 
 ## Hard rules

@@ -10,6 +10,8 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -24,9 +26,37 @@ test("validate-config passes 19 checks against this repository", () => {
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
   assert.match(result.stdout, /19 checks, 0 failures/);
-  assert.match(result.stdout, /^PASS 7\. .*model-visible skill description.*: 5 model-visible skills/m);
+  assert.match(result.stdout, /^PASS 7\. .*model-visible skill description.*: 6 model-visible skills/m);
   assert.match(result.stdout, /^PASS 11\. .*model pins resolve to configured providers$/m);
   assert.match(result.stdout, /^PASS 18\. .*exactly one mode:primary agent/m);
   assert.match(result.stdout, /^PASS 19\. .*command files and .* local plugin packages valid$/m);
   assert.match(result.stdout, /mode:all agents are primary-capable but not counted/);
+});
+
+// Check 8 runs against a synthetic root: Python bytecode caches are skipped
+// (test byproducts, gitignored) while real source extensions are still read.
+test("validate-config ASCII check skips bytecode caches but still scans source", () => {
+  const base = fs.existsSync("/tmp/opencode") ? "/tmp/opencode" : os.tmpdir();
+  const root = fs.mkdtempSync(path.join(base, "validate-ascii-"));
+  const demo = path.join(root, "skills", "demo");
+  fs.mkdirSync(path.join(demo, "__pycache__"), { recursive: true });
+  fs.writeFileSync(path.join(demo, "clean.mjs"), "export const ok = 1;\n");
+  fs.writeFileSync(path.join(demo, "src.py"), "VALUE = 1\n");
+  fs.writeFileSync(path.join(demo, "__pycache__", "src.cpython-314.pyc"), Buffer.from([0x80, 0x0a]));
+  fs.writeFileSync(path.join(demo, "cache.pyo"), Buffer.from([0x80, 0x0a]));
+  fs.writeFileSync(path.join(demo, "__pycache__", "note.py"), Buffer.from([0x80, 0x0a]));
+  try {
+    const clean = spawnSync(process.execPath, [VALIDATOR, root], { encoding: "utf8" });
+    assert.match(
+      clean.stdout,
+      /^PASS 8\. ASCII-only .*: 2 files ASCII-only$/m,
+      clean.stdout + clean.stderr,
+    );
+
+    fs.writeFileSync(path.join(demo, "bad.mjs"), Buffer.from([0xc3, 0xa4, 0x0a]));
+    const dirty = spawnSync(process.execPath, [VALIDATOR, root], { encoding: "utf8" });
+    assert.match(dirty.stdout, /^FAIL 8\. ASCII-only .*bad\.mjs:1$/m, dirty.stdout + dirty.stderr);
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });

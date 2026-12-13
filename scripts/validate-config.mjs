@@ -148,6 +148,14 @@ function isVendoredSkillPath(file) {
   return VENDORED_SKILL_DIRS.has(relPath.split(path.sep)[0]);
 }
 
+// Python bytecode caches (the Python skills' tests import their scripts) are
+// runtime byproducts: gitignored and binary, not authored source. The ASCII
+// scan skips them; no authored extension is excluded.
+function isBytecodeArtifact(file) {
+  if (file.endsWith('.pyc') || file.endsWith('.pyo')) return true;
+  return path.relative(ROOT, file).split(path.sep).includes('__pycache__');
+}
+
 function listFiles(dir, recursive) {
   const out = [];
   let entries;
@@ -814,7 +822,7 @@ check('ASCII-only across agents/, skills/, commands/, AGENTS.md, opencode.jsonc,
   }
   const bad = [];
   let checked = 0;
-  for (const file of targets) {
+  for (const file of targets.filter((entry) => !isBytecodeArtifact(entry))) {
     let buf;
     try {
       buf = fs.readFileSync(file);

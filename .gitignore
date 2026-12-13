@@ -26,3 +26,6 @@ service.json
 
 # vendored third-party checkout (lumo-tamer) - carries config.yaml with server apiKey
 lumo-tamer/
+
+# writing-style samples and generated profiles (private, never commit)
+style/

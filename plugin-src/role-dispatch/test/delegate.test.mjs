@@ -1,0 +1,320 @@
+// Delegate tool tests: fake ctx/editor/native tool. Covers one delegate per
+// setup, model injection, default role, role stripping with native field pass
+// through, unknown role names, profile load failures, native error decoration,
+// and the missing-native fallback.
+
+import { test, after } from "node:test";
+import assert from "node:assert/strict";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+
+import plugin from "../index.js";
+
+const TMP_BASE = existsSync("/tmp/opencode") ? "/tmp/opencode" : os.tmpdir();
+
+const roots = [];
+after(() => {
+  for (const root of roots) {
+    try {
+      rmSync(root, { recursive: true, force: true });
+    } catch {
+      // best effort
+    }
+  }
+});
+
+function tempProfiles(build) {
+  const root = mkdtempSync(path.join(TMP_BASE, "role-dispatch-delegate-test-"));
+  roots.push(root);
+  const profilesDir = path.join(root, "profiles");
+  mkdirSync(profilesDir, { recursive: true });
+  if (build) build(profilesDir);
+  return { root, profilesDir };
+}
+
+function putProfile(profilesDir, name, profile) {
+  const dir = path.join(profilesDir, name);
+  mkdirSync(dir, { recursive: true });
+  writeFileSync(path.join(dir, "profile.json"), JSON.stringify(profile));
+}
+
+function teamProfile() {
+  return {
+    version: 1,
+    name: "team",
+    roles: {
+      builder: { description: "Implements the change.", model: "test/provider#variant" },
+      reviewer: { description: "Checks the change.", model: "test/provider#review" },
+    },
+    defaultRole: "builder",
+    escalation: ["builder", "reviewer"],
+  };
+}
+
+function createFakeEditor(tools) {
+  const registry = new Map();
+  for (const tool of tools) registry.set(tool.id, tool);
+  const added = [];
+  return {
+    added,
+    registry,
+    list() {
+      return [...registry.values()];
+    },
+    get(id) {
+      return registry.get(id);
+    },
+    add(tool) {
+      added.push(tool);
+      registry.set(tool.name, tool);
+    },
+    update(id, update) {
+      const tool = registry.get(id);
+      if (tool) update(tool);
+    },
+    remove(id) {
+      registry.delete(id);
+    },
+  };
+}
+
+function makeNative(id = "subagent") {
+  const calls = [];
+  return {
+    calls,
+    tool: {
+      id,
+      name: id,
+      input: { type: "object", properties: {}, additionalProperties: true },
+      description: "fake native " + id,
+      options: { codemode: false },
+      async execute(input, context) {
+        calls.push({ input, context });
+        return { content: "native-result", metadata: Object.freeze({ native: true }) };
+      },
+    },
+  };
+}
+
+async function setup({ profilesDir, tools, directory = "/tmp/role-dispatch-work", options }) {
+  const editor = createFakeEditor(tools);
+  const calls = { transforms: 0, disposals: 0 };
+  const ctx = {
+    options: options || { profilesDir, profile: "team" },
+    location: { directory },
+    tool: {
+      async transform(callback) {
+        calls.transforms += 1;
+        callback(editor);
+        return {
+          async dispose() {
+            calls.disposals += 1;
+          },
+        };
+      },
+    },
+  };
+  const dispose = await plugin.setup(ctx);
+  return { ctx, editor, calls, dispose, delegate: editor.get("delegate") };
+}
+
+function escapeRegExp(value) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+test("setup registers one delegate tool and disposes once", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const native = makeNative();
+  const { calls, editor, dispose, delegate } = await setup({
+    profilesDir,
+    tools: [native.tool],
+  });
+
+  assert.equal(calls.transforms, 1);
+  assert.equal(editor.added.length, 1);
+  assert.equal(delegate.name, "delegate");
+  assert.equal(delegate.options.codemode, false);
+
+  await dispose();
+  await dispose();
+  assert.equal(calls.disposals, 1);
+});
+
+test("delegate forwards to the preferred native tool", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const subagent = makeNative("subagent");
+  const task = makeNative("task");
+  const { delegate } = await setup({ profilesDir, tools: [task.tool, subagent.tool] });
+
+  await delegate.execute({ agent: "worker", description: "do", prompt: "go" }, { sessionID: "ses_1" });
+  assert.equal(subagent.calls.length, 1);
+  assert.equal(task.calls.length, 0);
+});
+
+test("delegate injects the default role model and merges metadata", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const native = makeNative();
+  const { delegate } = await setup({ profilesDir, tools: [native.tool] });
+
+  const result = await delegate.execute(
+    { agent: "worker", description: "do", prompt: "go" },
+    { sessionID: "ses_1" },
+  );
+
+  const sent = native.calls[0].input;
+  assert.equal(sent.model, "test/provider#variant");
+  assert.equal(sent.role, undefined);
+  assert.equal(sent.agent, "worker");
+  assert.equal(native.calls[0].context.sessionID, "ses_1");
+  assert.deepEqual(result.metadata, {
+    native: true,
+    role: "builder",
+    model: "test/provider#variant",
+  });
+  assert.equal(result.content, "native-result");
+});
+
+test("explicit role selects that role's model", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const native = makeNative();
+  const { delegate } = await setup({ profilesDir, tools: [native.tool] });
+
+  const result = await delegate.execute(
+    { role: "reviewer", agent: "worker", description: "do", prompt: "go" },
+    {},
+  );
+  assert.equal(native.calls[0].input.model, "test/provider#review");
+  assert.equal(result.metadata.role, "reviewer");
+});
+
+test("role is stripped while native-only fields pass through", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const native = makeNative();
+  const { delegate } = await setup({ profilesDir, tools: [native.tool] });
+
+  const input = {
+    role: "reviewer",
+    agent: "worker",
+    description: "do",
+    prompt: "go",
+    background: true,
+    workdir: "/tmp/elsewhere",
+    sessionID: "ses_9",
+    task_id: "task-1",
+  };
+  await delegate.execute(input, {});
+
+  const sent = native.calls[0].input;
+  assert.equal("role" in sent, false);
+  assert.equal(sent.background, true);
+  assert.equal(sent.workdir, "/tmp/elsewhere");
+  assert.equal(sent.sessionID, "ses_9");
+  assert.equal(sent.task_id, "task-1");
+  assert.equal(sent.model, "test/provider#review");
+  assert.equal(input.role, "reviewer");
+});
+
+test("unknown role lists role names only", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const native = makeNative();
+  const { delegate } = await setup({ profilesDir, tools: [native.tool] });
+
+  await assert.rejects(
+    delegate.execute({ role: "ghost", agent: "worker", description: "do", prompt: "go" }, {}),
+    (error) => {
+      const message = error && error.message ? error.message : String(error);
+      assert.match(message, /unknown role "ghost"/);
+      assert.match(message, /builder/);
+      assert.match(message, /reviewer/);
+      assert.equal(message.includes("test/provider"), false);
+      return true;
+    },
+  );
+  assert.equal(native.calls.length, 0);
+});
+
+test("missing active profile reports the profile path", async () => {
+  const { profilesDir } = tempProfiles();
+  const native = makeNative();
+  const { delegate } = await setup({ profilesDir, tools: [native.tool] });
+
+  await assert.rejects(
+    delegate.execute({ agent: "worker", description: "do", prompt: "go" }, {}),
+    (error) => {
+      const message = error && error.message ? error.message : String(error);
+      assert.match(message, /cannot load the active role profile/);
+      assert.match(message, new RegExp(escapeRegExp(profilesDir)));
+      assert.match(message, /profile\.json/);
+      return true;
+    },
+  );
+  assert.equal(native.calls.length, 0);
+});
+
+test("invalid active profile reports the validation error", async () => {
+  const { profilesDir } = tempProfiles((dir) =>
+    putProfile(dir, "default", {
+      version: 1,
+      name: "default",
+      roles: {},
+      defaultRole: "missing",
+    }),
+  );
+  const native = makeNative();
+  const { delegate } = await setup({ profilesDir, tools: [native.tool] });
+
+  await assert.rejects(
+    delegate.execute({ agent: "worker", description: "do", prompt: "go" }, {}),
+    (error) => {
+      const message = error && error.message ? error.message : String(error);
+      assert.match(message, /cannot load the active role profile/);
+      assert.match(message, /roles must be a non-empty plain object/);
+      return true;
+    },
+  );
+});
+
+test("native execute failure keeps its type and adds role and model", async () => {
+  class NativeFailure extends Error {}
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const native = makeNative();
+  native.tool.execute = async () => {
+    throw new NativeFailure("boom");
+  };
+  const { delegate } = await setup({ profilesDir, tools: [native.tool] });
+
+  await assert.rejects(
+    delegate.execute({ agent: "worker", description: "do", prompt: "go" }, {}),
+    (error) => {
+      assert.equal(error instanceof NativeFailure, true);
+      assert.match(error.message, /boom/);
+      assert.match(error.message, /role "builder"/);
+      assert.match(error.message, /test\/provider#variant/);
+      return true;
+    },
+  );
+});
+
+test("missing native tool warns once and the delegate errors loudly", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const warnings = [];
+  const originalWarn = console.warn;
+  console.warn = (...args) => {
+    warnings.push(args.join(" "));
+  };
+  try {
+    const { delegate } = await setup({ profilesDir, tools: [] });
+    assert.ok(delegate);
+    assert.equal(
+      warnings.filter((line) => line.includes("no native delegation tool")).length,
+      1,
+    );
+    await assert.rejects(
+      delegate.execute({ agent: "worker", description: "do", prompt: "go" }, {}),
+      /native delegation tool/,
+    );
+  } finally {
+    console.warn = originalWarn;
+  }
+});

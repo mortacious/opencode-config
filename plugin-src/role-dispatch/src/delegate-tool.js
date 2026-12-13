@@ -1,0 +1,150 @@
+// The "delegate" tool: resolve the active role profile, inject the role's
+// model, and forward to the captured native delegation execute.
+//
+// This is a thin wrapper. It does not open sessions, manage child lifecycles,
+// or reinterpret native arguments; unknown native fields pass through. The
+// profile lookup happens per call, so a profile switch takes effect on the
+// next delegate call without a server restart.
+//
+// Errors are Tool.Error instances (the host's tool failure type) so the
+// calling agent sees a self-describing result instead of a generic crash.
+
+import { Error as ToolError } from "@opencode/plugin/promise/tool";
+
+import { loadActiveProfile, resolveProfilesDir } from "./profile-store.js";
+import { stripDelegateInput } from "./native-tool.js";
+
+const DELEGATE_INPUT_SCHEMA = {
+  type: "object",
+  properties: {
+    role: {
+      type: "string",
+      description: "Role name from the active profile; defaults to its defaultRole.",
+    },
+    agent: {
+      type: "string",
+      description: "Native agent to launch.",
+    },
+    description: {
+      type: "string",
+      description: "Short task description.",
+    },
+    prompt: {
+      type: "string",
+      description: "Task prompt for the delegate.",
+    },
+  },
+  required: ["agent", "description", "prompt"],
+  additionalProperties: true,
+};
+
+function toolError(message) {
+  return new ToolError({ message, metadata: { roleDispatch: message } });
+}
+
+function profileForCall(options, ctx) {
+  let profilesDir;
+  try {
+    profilesDir = resolveProfilesDir({ optionDir: options.profilesDir });
+  } catch (error) {
+    const reason = error && error.message ? error.message : String(error);
+    throw toolError("delegate cannot resolve the profiles directory: " + reason);
+  }
+  const active = loadActiveProfile({
+    profilesDir,
+    optionProfile: options.profile,
+    locationDir: ctx && ctx.location ? ctx.location.directory : undefined,
+    env: process.env,
+  });
+  if (!active.ok) {
+    throw toolError(
+      'delegate cannot load the active role profile from "' +
+        profilesDir +
+        '": ' +
+        active.errors.join("; "),
+    );
+  }
+  return active.profile;
+}
+
+// Prefix the native message with the role and model while keeping the original
+// error object (and therefore its type) whenever its message is writable.
+function decorateNativeError(error, role, model) {
+  const prefix = 'delegate role "' + role + '" (' + model + ") failed: ";
+  if (error instanceof Error) {
+    try {
+      error.message = prefix + error.message;
+      return error;
+    } catch {
+      const wrapped = new Error(prefix + error.message);
+      wrapped.cause = error;
+      return wrapped;
+    }
+  }
+  return new Error(prefix + String(error));
+}
+
+// Merge role/model into a fresh metadata object; the native metadata is never
+// mutated.
+function withRoleMetadata(result, role, model) {
+  const base =
+    result && typeof result === "object" && !Array.isArray(result)
+      ? result
+      : { content: String(result) };
+  const nativeMetadata =
+    base.metadata && typeof base.metadata === "object" && !Array.isArray(base.metadata)
+      ? base.metadata
+      : {};
+  return { ...base, metadata: { ...nativeMetadata, role, model } };
+}
+
+export function createDelegateTool({ ctx, options, native }) {
+  const opts = options && typeof options === "object" ? options : {};
+  return {
+    name: "delegate",
+    description:
+      "Delegate work to a subagent using a role from the active role profile. " +
+      "role defaults to the profile's defaultRole and selects the model injected " +
+      "into the native delegation call. Native arguments (agent, description, " +
+      "prompt, background, workdir, sessionID, task_id, ...) are forwarded " +
+      "unchanged.",
+    options: { codemode: false },
+    input: DELEGATE_INPUT_SCHEMA,
+    execute: async (input, context) => {
+      if (!native || typeof native.execute !== "function") {
+        throw toolError(
+          'no native delegation tool is available (probed ids "subagent", "task"); ' +
+            "delegate cannot forward",
+        );
+      }
+
+      const profile = profileForCall(opts, ctx);
+      const requested =
+        input && typeof input === "object" && typeof input.role === "string"
+          ? input.role.trim()
+          : "";
+      const role = requested !== "" ? requested : profile.defaultRole;
+      if (!Object.hasOwn(profile.roles, role)) {
+        throw toolError(
+          'unknown role "' + role + '"; roles: ' + Object.keys(profile.roles).join(", "),
+        );
+      }
+
+      const model = profile.roles[role].model;
+      if (typeof model !== "string" || model.trim() === "" || !model.includes("/")) {
+        throw toolError(
+          'role "' + role + '" has no usable model (expected "<provider>/<model>")',
+        );
+      }
+
+      const clean = stripDelegateInput(input);
+      let result;
+      try {
+        result = await native.execute({ ...clean, model }, context);
+      } catch (error) {
+        throw decorateNativeError(error, role, model);
+      }
+      return withRoleMetadata(result, role, model);
+    },
+  };
+}

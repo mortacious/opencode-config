@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "team",
+  "roles": {
+    "builder": {
+      "description": "Implements the delegated change.",
+      "model": "provider/model"
+    },
+    "reviewer": {
+      "description": "Checks the change against the brief.",
+      "model": "provider/model"
+    },
+    "planner": {
+      "description": "Splits work and resolves ambiguity.",
+      "model": "provider/model"
+    }
+  },
+  "defaultRole": "builder",
+  "escalation": ["builder", "reviewer", "planner"]
+}

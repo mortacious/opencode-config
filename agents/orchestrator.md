@@ -26,6 +26,9 @@ permissions:
   - action: subagent
     resource: "reviewer"
     effect: allow
+  - action: delegate
+    resource: "*"
+    effect: allow
   - action: shell
     resource: "*"
     effect: allow

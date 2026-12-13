@@ -23,6 +23,10 @@
     // "./plugin-src/kernel",
     "./plugin-src/profile-switcher",
     "./plugin-src/subagent-view",
+    {
+      "package": "./plugin-src/role-dispatch",
+      "options": { "profilesDir": "profiles" }
+    },
     // Deactivated 2026-12-13: /handoff is off; keep the package for a later removal decision.
     // {
     //   "package": "./plugin-src/handoff-bridge",

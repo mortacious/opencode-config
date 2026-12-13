@@ -190,13 +190,13 @@ test("unknown profile surfaces as an RPC error without throwing", async () => {
   assert.deepEqual(result.error.data, { message: result.error.message });
 });
 
-test("a bad profiles directory surfaces as an RPC error", async () => {
-  const { ctx, captured } = makeCtx({ profilesDir: "relative/profiles", locationDir: "/tmp" });
-  await registerRoleRpc(ctx, { profilesDir: "relative/profiles" });
+test("a relative profilesDir resolves against the config root", async () => {
+  const profilesDir = "plugin-src/role-dispatch/examples/profiles";
+  const { ctx, captured } = makeCtx({ profilesDir, locationDir: "/tmp" });
+  await registerRoleRpc(ctx, { profilesDir });
 
   const result = await captured.handlers.list({}, rpcContext());
-  assert.equal(result.error.code, "role_error");
-  assert.match(result.error.message, /absolute or start with/);
+  assert.deepEqual(result, { profiles: ["solo", "team"], active: null });
 });
 
 test("registerRoleRpc returns null without an RPC surface", async () => {

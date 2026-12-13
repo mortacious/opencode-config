@@ -25,6 +25,8 @@ import {
   parseModelRef,
   validateRolesData,
 } from './roles-sync.mjs';
+import { resolveProfilesDir } from '../plugin-src/role-dispatch/src/profile-store.js';
+import { validateProfile } from '../plugin-src/role-dispatch/src/profile-schema.js';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.argv[2] ?? path.join(HERE, '..'));
@@ -49,6 +51,7 @@ const CANONICAL_ACTIONS = new Set([
   'edit',
   'shell',
   'subagent',
+  'delegate',
   'skill',
   'webfetch',
   'websearch',
@@ -1461,6 +1464,106 @@ check('every commands/*.md has a frontmatter description and every local plugins
     bad,
     `${commands} command files and ${local} local plugin packages valid`,
   );
+});
+
+check('every profiles/*/profile.json validates and its name matches the directory', () => {
+  const dir = path.join(ROOT, 'profiles');
+  if (!isDir(dir)) return { ok: true, reason: 'no profiles/' };
+  const bad = [];
+  let count = 0;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const file = path.join(dir, entry.name, 'profile.json');
+    if (!isFile(file)) continue;
+    count += 1;
+    let data;
+    try {
+      data = JSON.parse(readText(file));
+    } catch (error) {
+      bad.push(`${rel(file)}: not valid JSON (${firstLine(error.message)})`);
+      continue;
+    }
+    const result = validateProfile(data);
+    if (!result.ok) {
+      bad.push(`${rel(file)}: ${result.errors.join('; ')}`);
+      continue;
+    }
+    if (result.profile.name !== entry.name) {
+      bad.push(
+        `${rel(file)}: name "${result.profile.name}" does not match directory "${entry.name}"`,
+      );
+    }
+  }
+  return summarize(bad, `${count} profile.json files valid`);
+});
+
+check('the registered role-dispatch profilesDir resolves to a valid profile store', () => {
+  const cfg = loadBaseConfig().config;
+  const entries = cfg && Array.isArray(cfg.plugins) ? cfg.plugins : [];
+  const entry = entries.find(
+    (item) =>
+      item &&
+      typeof item === 'object' &&
+      item.package === './plugin-src/role-dispatch',
+  );
+  if (!entry) return { ok: true, reason: 'role-dispatch is not registered' };
+  const raw =
+    entry.options && typeof entry.options.profilesDir === 'string'
+      ? entry.options.profilesDir.trim()
+      : '';
+  if (raw === '') {
+    return { ok: false, reason: 'options.profilesDir is missing or empty' };
+  }
+  let dir;
+  try {
+    dir = resolveProfilesDir({ optionDir: raw, baseDir: ROOT, env: {} });
+  } catch (error) {
+    return { ok: false, reason: firstLine(error.message) };
+  }
+  if (!isDir(dir)) {
+    return {
+      ok: false,
+      reason: `profilesDir "${raw}" resolves to ${rel(dir)}, not a directory`,
+    };
+  }
+  const bad = [];
+  let valid = 0;
+  for (const child of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!child.isDirectory()) continue;
+    const file = path.join(dir, child.name, 'profile.json');
+    if (!isFile(file)) continue;
+    let data;
+    try {
+      data = JSON.parse(readText(file));
+    } catch (error) {
+      bad.push(`${rel(file)}: not valid JSON (${firstLine(error.message)})`);
+      continue;
+    }
+    const result = validateProfile(data);
+    if (!result.ok) {
+      bad.push(`${rel(file)}: ${result.errors.join('; ')}`);
+      continue;
+    }
+    valid += 1;
+  }
+  if (bad.length > 0) return { ok: false, reason: bad.join('; ') };
+  if (valid === 0) {
+    return { ok: false, reason: `${rel(dir)} has no valid <name>/profile.json` };
+  }
+  return { ok: true, reason: `${valid} profiles under ${rel(dir)}` };
+});
+
+check('fusion-bootstrap injects no second role table', () => {
+  const file = path.join(ROOT, 'plugin-src', 'fusion-bootstrap', 'index.js');
+  if (!isFile(file)) return { ok: true, reason: 'fusion-bootstrap is absent' };
+  const lines = readText(file).split('\n');
+  const bad = [];
+  for (let i = 0; i < lines.length; i += 1) {
+    if (lines[i].includes('Roles (profile') || lines[i].includes('Role dispatch')) {
+      bad.push(`${rel(file)}:${i + 1}`);
+    }
+  }
+  return summarize(bad, 'no role-table injection found');
 });
 
 // ---------------------------------------------------------------------------

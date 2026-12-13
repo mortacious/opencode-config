@@ -22,6 +22,7 @@ import {
   loadActiveProfile,
   loadProfile,
   profilePath,
+  resolvePluginProfilesDir,
   resolveProfilesDir,
   writeActiveName,
 } from "../src/profile-store.js";
@@ -99,6 +100,57 @@ test("resolveProfilesDir: relative option is rejected", () => {
   assert.throws(
     () => resolveProfilesDir({ optionDir: "relative/profiles", env: {}, home: "/home/user" }),
     /must be absolute or start with/,
+  );
+});
+
+test("resolveProfilesDir: relative option and env resolve against baseDir", () => {
+  assert.equal(
+    resolveProfilesDir({ optionDir: "profiles", baseDir: "/repo", env: {}, home: "/home/user" }),
+    path.join("/repo", "profiles"),
+  );
+  assert.equal(
+    resolveProfilesDir({
+      env: { ROLE_DISPATCH_PROFILES_DIR: "profiles" },
+      baseDir: "/repo",
+      home: "/home/user",
+    }),
+    path.join("/repo", "profiles"),
+  );
+});
+
+test("resolveProfilesDir: env beats XDG and home", () => {
+  assert.equal(
+    resolveProfilesDir({
+      env: {
+        ROLE_DISPATCH_PROFILES_DIR: "/env/profiles",
+        XDG_CONFIG_HOME: "/xdg-env",
+      },
+      xdg: "/xdg-arg",
+      home: "/home/user",
+    }),
+    "/env/profiles",
+  );
+  assert.equal(
+    resolveProfilesDir({
+      env: { ROLE_DISPATCH_PROFILES_DIR: "~/env-profiles" },
+      home: "/home/user",
+    }),
+    path.join("/home/user", "env-profiles"),
+  );
+  assert.throws(
+    () =>
+      resolveProfilesDir({
+        env: { ROLE_DISPATCH_PROFILES_DIR: "relative/profiles" },
+        home: "/home/user",
+      }),
+    /must be absolute or start with/,
+  );
+});
+
+test("resolvePluginProfilesDir: absolute option passes through", () => {
+  assert.equal(
+    resolvePluginProfilesDir({ optionDir: "/opt/generic/profiles", env: {} }),
+    "/opt/generic/profiles",
   );
 });
 

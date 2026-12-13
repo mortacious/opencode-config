@@ -1,0 +1,40 @@
+{
+  "version": 1,
+  "name": "cheap-local",
+  "roles": {
+    "default": {
+      "description": "main session: orchestration, judgment, user dialogue",
+      "model": "Amenable Thor 1/qwen38-flash-next"
+    },
+    "slow": {
+      "description": "hardest reasoning: architecture, novel design, final whole-branch review; top of the escalation ladder",
+      "model": "Amenable Thor 1/qwen38-flash-next"
+    },
+    "plan": {
+      "description": "ordered implementation or research plans from a settled design",
+      "model": "Amenable Thor 1/qwen38-flash-next"
+    },
+    "task": {
+      "description": "default worker: implementation, per-task review, research synthesis, experiments",
+      "model": "Amenable Thor 1/qwen38-flash-next"
+    },
+    "smol": {
+      "description": "fast mechanical work: single-file edits, lint fixes, boilerplate, quick lookups",
+      "model": "Amenable Thor 1/qwen38-flash-next#medium"
+    },
+    "commit": {
+      "description": "commit and push execution, commit messages",
+      "model": "Amenable Thor 1/qwen38-flash-next#medium"
+    },
+    "tiny": {
+      "description": "session titles and compaction summaries",
+      "model": "Amenable Thor 1/qwen38-flash-next#medium"
+    }
+  },
+  "defaultRole": "default",
+  "escalation": [
+    "smol",
+    "task",
+    "slow"
+  ]
+}

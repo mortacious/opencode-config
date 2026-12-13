@@ -11,7 +11,10 @@
 
 import { Error as ToolError } from "@opencode/plugin/promise/tool";
 
-import { loadActiveProfile, resolveProfilesDir } from "./profile-store.js";
+import {
+  loadActiveProfile,
+  resolvePluginProfilesDir,
+} from "./profile-store.js";
 import { stripDelegateInput } from "./native-tool.js";
 
 const DELEGATE_INPUT_SCHEMA = {
@@ -45,7 +48,7 @@ function toolError(message) {
 function profileForCall(options, ctx) {
   let profilesDir;
   try {
-    profilesDir = resolveProfilesDir({ optionDir: options.profilesDir });
+    profilesDir = resolvePluginProfilesDir({ optionDir: options.profilesDir });
   } catch (error) {
     const reason = error && error.message ? error.message : String(error);
     throw toolError("delegate cannot resolve the profiles directory: " + reason);

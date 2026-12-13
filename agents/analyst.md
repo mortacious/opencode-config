@@ -17,6 +17,9 @@ permissions:
   - action: subagent
     resource: "*"
     effect: deny
+  - action: delegate
+    resource: "*"
+    effect: allow
   - action: webfetch
     resource: "*"
     effect: allow

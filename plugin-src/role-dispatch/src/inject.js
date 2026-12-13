@@ -19,7 +19,10 @@
 // UTF-8 bytes. The table itself is already capped at 15 lines and 72-character
 // descriptions; truncation only matters for wide multi-role profiles.
 
-import { loadActiveProfile, resolveProfilesDir } from "./profile-store.js";
+import {
+  loadActiveProfile,
+  resolvePluginProfilesDir,
+} from "./profile-store.js";
 import { renderRoleTable } from "./role-table.js";
 
 export const ROLE_TABLE_MARKER = "role-dispatch.table";
@@ -106,7 +109,7 @@ export function injectRoleTable({ ctx, options, log, loadProfile } = {}) {
     try {
       if (!input || typeof input !== "object") return;
 
-      const profilesDir = resolveProfilesDir({ optionDir: opts.profilesDir });
+      const profilesDir = resolvePluginProfilesDir({ optionDir: opts.profilesDir });
       const directory =
         input.location && typeof input.location.directory === "string"
           ? input.location.directory

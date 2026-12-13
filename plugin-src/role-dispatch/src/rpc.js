@@ -12,7 +12,7 @@ import { Rpc } from "@opencode/plugin/rpc";
 import {
   listProfiles,
   loadActiveProfile,
-  resolveProfilesDir,
+  resolvePluginProfilesDir,
 } from "./profile-store.js";
 import { switchProfile } from "./switch.js";
 
@@ -130,7 +130,9 @@ function buildHandlers(ctx, options) {
   return {
     list: async (input, context) => {
       try {
-        const profilesDir = resolveProfilesDir({ optionDir: opts.profilesDir });
+        const profilesDir = resolvePluginProfilesDir({
+          optionDir: opts.profilesDir,
+        });
         const profiles = listProfiles(profilesDir);
         const active = loadActiveProfile({
           profilesDir,
@@ -145,7 +147,9 @@ function buildHandlers(ctx, options) {
     },
     current: async (input, context) => {
       try {
-        const profilesDir = resolveProfilesDir({ optionDir: opts.profilesDir });
+        const profilesDir = resolvePluginProfilesDir({
+          optionDir: opts.profilesDir,
+        });
         const active = loadActiveProfile({
           profilesDir,
           optionProfile: opts.profile,

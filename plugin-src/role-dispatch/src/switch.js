@@ -29,7 +29,7 @@ import {
   listProfiles,
   loadActiveProfile,
   loadProfile,
-  resolveProfilesDir,
+  resolvePluginProfilesDir,
   writeActiveName,
 } from "./profile-store.js";
 
@@ -266,7 +266,10 @@ export async function applyActiveProfileToAgent({ ctx, options, env, log } = {})
   const environment = env && typeof env === "object" ? env : process.env;
   let profilesDir;
   try {
-    profilesDir = resolveProfilesDir({ optionDir: opts.profilesDir, env: environment });
+    profilesDir = resolvePluginProfilesDir({
+      optionDir: opts.profilesDir,
+      env: environment,
+    });
   } catch (error) {
     if (typeof log === "function") log(errorText(error));
     return null;
@@ -310,7 +313,10 @@ export async function switchProfile({
   const requested = typeof name === "string" ? name.trim() : "";
   if (requested === "") throw new Error("switchProfile: a profile name is required");
 
-  const profilesDir = resolveProfilesDir({ optionDir: opts.profilesDir, env: environment });
+  const profilesDir = resolvePluginProfilesDir({
+    optionDir: opts.profilesDir,
+    env: environment,
+  });
   const available = listProfiles(profilesDir);
   if (!available.includes(requested)) {
     throw new Error(

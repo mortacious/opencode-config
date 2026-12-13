@@ -1,9 +1,15 @@
 // Profile store for the generic role-dispatch plugin.
 //
 // Directory resolution, in order:
-//   explicit optionDir (absolute, or "~/" expanded against home)
+//   explicit optionDir (absolute, "~/" expanded against home, or relative to
+//     baseDir when the caller supplies one)
+//   > $ROLE_DISPATCH_PROFILES_DIR (same expansion rules)
 //   > <xdg>/opencode/profiles      (xdg argument, else $XDG_CONFIG_HOME)
 //   > <home>/.config/opencode/profiles
+//
+// Relative paths only resolve when baseDir is supplied; the plugin passes the
+// config repo root derived from its own location. Standalone installs should
+// use absolute or "~/" paths.
 //
 // The active-profile state file lives beside the profiles directory, at
 // <profilesDir>/../.active-profile (the config root), using the v1 grammar
@@ -17,7 +23,8 @@
 
 import fs from "node:fs";
 import os from "node:os";
-import { dirname, isAbsolute, join } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   activeProfilePath,
@@ -35,28 +42,87 @@ function isFile(file) {
   }
 }
 
+let warnedBaseDir = false;
+
+// The config repo root, derived from this module's location:
+// plugin-src/role-dispatch/src -> two levels above the package directory.
+// Returns undefined (and warns once) when that root has no opencode.jsonc, so
+// relative profilesDir paths fall back to the absolute defaults.
+export function configBaseDir() {
+  try {
+    const packageDir = dirname(dirname(fileURLToPath(import.meta.url)));
+    const root = resolve(packageDir, "..", "..");
+    if (isFile(join(root, "opencode.jsonc"))) return root;
+  } catch {
+    // Fall through to the warning.
+  }
+  if (!warnedBaseDir) {
+    warnedBaseDir = true;
+    console.warn(
+      "[role-dispatch] WARNING: no opencode.jsonc found above the plugin; " +
+        'relative profilesDir paths use the absolute defaults (standalone ' +
+        'installs should use an absolute or "~/" path).',
+    );
+  }
+  return undefined;
+}
+
+function resolveDir(value, home, baseDir, label) {
+  if (value === "~") return home;
+  if (value.startsWith("~/")) return join(home, value.slice(2));
+  if (isAbsolute(value)) return value;
+  if (baseDir) return resolve(baseDir, value);
+  throw new Error(
+    label +
+      ' must be absolute or start with "~/" (got ' +
+      JSON.stringify(value) +
+      '); standalone installs should use an absolute or "~/" path',
+  );
+}
+
 export function resolveProfilesDir(options = {}) {
   const opts = options && typeof options === "object" ? options : {};
   const home =
     typeof opts.home === "string" && opts.home !== "" ? opts.home : os.homedir();
+  const baseDir =
+    typeof opts.baseDir === "string" && opts.baseDir !== "" ? resolve(opts.baseDir) : "";
+
   const optionDir = typeof opts.optionDir === "string" ? opts.optionDir.trim() : "";
   if (optionDir !== "") {
-    if (optionDir === "~") return home;
-    if (optionDir.startsWith("~/")) return join(home, optionDir.slice(2));
-    if (isAbsolute(optionDir)) return optionDir;
-    throw new Error(
-      'profilesDir option must be absolute or start with "~/" (got ' +
-        JSON.stringify(opts.optionDir) +
-        ")",
-    );
+    return resolveDir(optionDir, home, baseDir, "profilesDir option");
   }
 
   const env = opts.env && typeof opts.env === "object" ? opts.env : process.env;
+  const envDir =
+    typeof env.ROLE_DISPATCH_PROFILES_DIR === "string"
+      ? env.ROLE_DISPATCH_PROFILES_DIR.trim()
+      : "";
+  if (envDir !== "") {
+    return resolveDir(envDir, home, baseDir, "ROLE_DISPATCH_PROFILES_DIR");
+  }
+
   const explicitXdg = typeof opts.xdg === "string" ? opts.xdg.trim() : "";
   const envXdg = typeof env.XDG_CONFIG_HOME === "string" ? env.XDG_CONFIG_HOME.trim() : "";
   const xdg = explicitXdg !== "" ? explicitXdg : envXdg;
   if (xdg !== "") return join(xdg, "opencode", "profiles");
   return join(home, ".config", "opencode", "profiles");
+}
+
+// Plugin-facing resolution: derive the config repo root from this package's
+// location. When no opencode.jsonc exists above it, a relative option cannot
+// be anchored, so it is omitted and the env/XDG/home chain applies
+// (configBaseDir warns once); an absolute or "~/" option still wins.
+export function resolvePluginProfilesDir(options = {}) {
+  const opts = options && typeof options === "object" ? options : {};
+  const baseDir = configBaseDir();
+  const raw = typeof opts.optionDir === "string" ? opts.optionDir.trim() : "";
+  const relative =
+    raw !== "" && raw !== "~" && !raw.startsWith("~/") && !isAbsolute(raw);
+  return resolveProfilesDir({
+    optionDir: baseDir || !relative ? opts.optionDir : undefined,
+    baseDir,
+    env: opts.env,
+  });
 }
 
 export function profilePath(dir, name) {

@@ -19,17 +19,20 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");
 const VALIDATOR = path.join(REPO_ROOT, "scripts", "validate-config.mjs");
 
-test("validate-config passes 19 checks against this repository", () => {
+test("validate-config passes 22 checks against this repository", () => {
   const result = spawnSync(process.execPath, [VALIDATOR, REPO_ROOT], {
     cwd: REPO_ROOT,
     encoding: "utf8",
   });
   assert.equal(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /19 checks, 0 failures/);
+  assert.match(result.stdout, /22 checks, 0 failures/);
   assert.match(result.stdout, /^PASS 7\. .*model-visible skill description.*: 6 model-visible skills/m);
   assert.match(result.stdout, /^PASS 11\. .*model pins resolve to configured providers$/m);
   assert.match(result.stdout, /^PASS 18\. .*exactly one mode:primary agent/m);
   assert.match(result.stdout, /^PASS 19\. .*command files and .* local plugin packages valid$/m);
+  assert.match(result.stdout, /^PASS 20\. .*profile\.json.*$/m);
+  assert.match(result.stdout, /^PASS 21\. .*role-dispatch profilesDir.*$/m);
+  assert.match(result.stdout, /^PASS 22\. .*fusion-bootstrap.*no role-table injection found$/m);
   assert.match(result.stdout, /mode:all agents are primary-capable but not counted/);
 });
 

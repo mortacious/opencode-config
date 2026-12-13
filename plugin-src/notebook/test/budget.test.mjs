@@ -3,9 +3,9 @@
 // The guard refuses write/edit/patch calls that would push a notebook file
 // past its line budget or line-length limit, and the execute.after handler
 // appends a CHANGELOG rotation hint without blocking. These tests cover the
-// pure line/path helpers, the wrapper against a fake ToolEditor, replay
-// safety, the rotation hint, and the setup wiring, all against temp
-// workspaces outside the repo.
+// pure line/path helpers, the project budgets override, the wrapper against a
+// fake ToolEditor, replay safety, the rotation hint, and the setup wiring, all
+// against temp workspaces outside the repo.
 //
 // Run: node --test plugin-src/notebook/test/
 
@@ -34,6 +34,8 @@ import {
   findLimit,
   installBudgetGuard,
   loadBudgetConfig,
+  loadGuardConfig,
+  loadProjectBudgets,
   longestLine,
   matchPath,
   parsePatch,
@@ -63,6 +65,15 @@ function writeConfig(configDir, value) {
   mkdirSync(configDir, { recursive: true });
   writeFileSync(
     path.join(configDir, "notebook.json"),
+    typeof value === "string" ? value : JSON.stringify(value, null, 2) + "\n",
+  );
+}
+
+// The project override lives beside the notebook records; makeProject already
+// creates the lab-notebook/ directory for these keys.
+function writeProjectOverride(project, value) {
+  writeFileSync(
+    path.join(project, "lab-notebook", ".notebook.json"),
     typeof value === "string" ? value : JSON.stringify(value, null, 2) + "\n",
   );
 }
@@ -482,6 +493,273 @@ test("a missing or malformed config and an unrelated session path are no-ops", a
     .get("write")
     .execute({ path: "lab-notebook/STATUS.md", content: "x\n".repeat(100) }, {});
   assert.equal(calls, 2, "a failed session lookup is a no-op");
+});
+
+test("project budget overrides validate entries and keep the whole map", () => {
+  const root = makeRoot();
+  const project = makeProject(root, "project", {
+    "lab-notebook/.notebook.json": JSON.stringify({
+      budgets: {
+        "lab-notebook/STATUS.md": 7,
+        "lab-notebook/QUESTIONS.md": 0,
+        "lab-notebook/": "many",
+      },
+      maxInjectedTokens: 500,
+    }),
+  });
+  assert.deepEqual(loadProjectBudgets(project, () => {}), {
+    "lab-notebook/STATUS.md": 7,
+  });
+  assert.equal(loadProjectBudgets(path.join(root, "absent"), () => {}), null);
+
+  const badJson = makeProject(root, "bad-json", {
+    "lab-notebook/.notebook.json": "{ not json",
+  });
+  assert.equal(loadProjectBudgets(badJson, () => {}), null);
+
+  const noValid = makeProject(root, "no-valid", {
+    "lab-notebook/.notebook.json": JSON.stringify({
+      budgets: { "lab-notebook/STATUS.md": -1 },
+    }),
+  });
+  assert.equal(loadProjectBudgets(noValid, () => {}), null);
+});
+
+test("the effective guard config keeps global limits and replaces budgets", () => {
+  const root = makeRoot();
+  const project = makeProject(root, "project", {
+    "lab-notebook/.notebook.json": JSON.stringify({
+      budgets: { "lab-notebook/STATUS.md": 9 },
+    }),
+  });
+  writeConfig(root, {
+    budgets: { ".plans/*.md": 3 },
+    maxLineLength: { "lab-notebook/STATUS.md": 20 },
+    changelogRotateAfterLines: 5,
+  });
+  assert.deepEqual(loadGuardConfig(root, project, () => {}), {
+    budgets: { "lab-notebook/STATUS.md": 9 },
+    maxLineLength: { "lab-notebook/STATUS.md": 20 },
+    changelogRotateAfterLines: 5,
+  });
+  assert.deepEqual(loadGuardConfig(root, makeProject(root, "plain"), () => {}), {
+    budgets: { ".plans/*.md": 3 },
+    maxLineLength: { "lab-notebook/STATUS.md": 20 },
+    changelogRotateAfterLines: 5,
+  });
+});
+
+test("a project budgets override replaces the global map in the guard", async () => {
+  const root = makeRoot();
+  const project = makeProject(root, "project", {
+    "lab-notebook/.notebook.json": JSON.stringify({
+      budgets: { "lab-notebook/STATUS.md": 10 },
+    }),
+  });
+  writeConfig(root, {
+    budgets: { "lab-notebook/STATUS.md": 4, ".plans/*.md": 2 },
+  });
+  let calls = 0;
+  const tool = fakeTool(async () => {
+    calls += 1;
+    return { content: "ok" };
+  }, "write");
+  const { editor } = makeEditor([tool]);
+  installBudgetGuard({
+    editor,
+    configDir: root,
+    getSession: sessionAt(project),
+    logger: QUIET,
+  });
+
+  await editor
+    .get("write")
+    .execute(
+      { path: "lab-notebook/STATUS.md", content: "x\n".repeat(9) },
+      { sessionID: "ses_test" },
+    );
+  assert.equal(calls, 1, "the override raises the limit");
+
+  await editor
+    .get("write")
+    .execute(
+      { path: ".plans/notes.md", content: "x\n".repeat(5) },
+      { sessionID: "ses_test" },
+    );
+  assert.equal(calls, 2, "the override replaces the whole global budgets map");
+
+  await assert.rejects(
+    editor
+      .get("write")
+      .execute(
+        { path: "lab-notebook/STATUS.md", content: "x\n".repeat(11) },
+        { sessionID: "ses_test" },
+      ),
+    /would have 11 lines \(limit 10\)/,
+  );
+  assert.equal(calls, 2);
+});
+
+test("a project budgets override raises the edit limit", async () => {
+  const root = makeRoot();
+  const project = makeProject(root, "project", {
+    "lab-notebook/STATUS.md": "a\nb\nc\n",
+    "lab-notebook/.notebook.json": JSON.stringify({
+      budgets: { "lab-notebook/STATUS.md": 4 },
+    }),
+  });
+  writeConfig(root, { budgets: { "lab-notebook/STATUS.md": 2 } });
+  let calls = 0;
+  const tool = fakeTool(async () => {
+    calls += 1;
+    return { content: "ok" };
+  }, "edit");
+  const { editor } = makeEditor([tool]);
+  installBudgetGuard({
+    editor,
+    configDir: root,
+    getSession: sessionAt(project),
+    logger: QUIET,
+  });
+
+  // Under the global limit of 2 this edit (4 lines) would be refused.
+  await editor
+    .get("edit")
+    .execute(
+      {
+        path: "lab-notebook/STATUS.md",
+        oldString: "b\n",
+        newString: "B1\nB2\n",
+        replaceAll: false,
+      },
+      { sessionID: "ses_test" },
+    );
+  assert.equal(calls, 1, "the override raises the edit limit");
+
+  await assert.rejects(
+    editor
+      .get("edit")
+      .execute(
+        {
+          path: "lab-notebook/STATUS.md",
+          oldString: "b\n",
+          newString: "B1\nB2\nB3\n",
+          replaceAll: false,
+        },
+        { sessionID: "ses_test" },
+      ),
+    /would have 5 lines \(limit 4\)/,
+  );
+  assert.equal(calls, 1);
+});
+
+test("a project budgets override applies without global guard keys", async () => {
+  const root = makeRoot();
+  const project = makeProject(root, "project", {
+    "lab-notebook/.notebook.json": JSON.stringify({
+      budgets: { "lab-notebook/STATUS.md": 2 },
+    }),
+  });
+  writeConfig(root, { alwaysLoad: [], injectFor: ["orchestrator"] });
+  const tool = fakeTool(async () => ({ content: "ok" }), "write");
+  const { editor } = makeEditor([tool]);
+  installBudgetGuard({
+    editor,
+    configDir: root,
+    getSession: sessionAt(project),
+    logger: QUIET,
+  });
+
+  await assert.rejects(
+    editor
+      .get("write")
+      .execute(
+        { path: "lab-notebook/STATUS.md", content: "a\nb\nc\n" },
+        { sessionID: "ses_test" },
+      ),
+    /would have 3 lines \(limit 2\)/,
+  );
+});
+
+test("a malformed project override falls back to the global budgets", async () => {
+  const root = makeRoot();
+  const project = makeProject(root, "project", {
+    "lab-notebook/.notebook.json": "{ not json",
+  });
+  writeConfig(root, { budgets: { "lab-notebook/STATUS.md": 2 } });
+  let calls = 0;
+  const tool = fakeTool(async () => {
+    calls += 1;
+    return { content: "ok" };
+  }, "write");
+  const { editor } = makeEditor([tool]);
+  installBudgetGuard({
+    editor,
+    configDir: root,
+    getSession: sessionAt(project),
+    logger: QUIET,
+  });
+
+  const overBudget = () =>
+    editor
+      .get("write")
+      .execute(
+        { path: "lab-notebook/STATUS.md", content: "a\nb\nc\n" },
+        { sessionID: "ses_test" },
+      );
+
+  await assert.rejects(overBudget(), /would have 3 lines \(limit 2\)/);
+  writeProjectOverride(project, { budgets: [] });
+  await assert.rejects(overBudget(), /would have 3 lines \(limit 2\)/);
+  writeProjectOverride(project, {
+    budgets: { "lab-notebook/STATUS.md": "two" },
+  });
+  await assert.rejects(overBudget(), /would have 3 lines \(limit 2\)/);
+  assert.equal(calls, 0, "the global map stays in force");
+});
+
+test("invalid entries in a project override are skipped", async () => {
+  const root = makeRoot();
+  const project = makeProject(root, "project", {
+    "lab-notebook/.notebook.json": JSON.stringify({
+      budgets: {
+        "lab-notebook/STATUS.md": 6,
+        "lab-notebook/QUESTIONS.md": 0,
+        "lab-notebook/CLAIMS.md": "none",
+      },
+    }),
+  });
+  writeConfig(root, { budgets: { "lab-notebook/STATUS.md": 2 } });
+  const tool = fakeTool(async () => ({ content: "ok" }), "write");
+  const { editor } = makeEditor([tool]);
+  installBudgetGuard({
+    editor,
+    configDir: root,
+    getSession: sessionAt(project),
+    logger: QUIET,
+  });
+
+  await editor
+    .get("write")
+    .execute(
+      { path: "lab-notebook/STATUS.md", content: "x\n".repeat(5) },
+      { sessionID: "ses_test" },
+    );
+  await editor
+    .get("write")
+    .execute(
+      { path: "lab-notebook/QUESTIONS.md", content: "x\n".repeat(50) },
+      { sessionID: "ses_test" },
+    );
+  await assert.rejects(
+    editor
+      .get("write")
+      .execute(
+        { path: "lab-notebook/STATUS.md", content: "x\n".repeat(7) },
+        { sessionID: "ses_test" },
+      ),
+    /would have 7 lines \(limit 6\)/,
+  );
 });
 
 test("setup registers the context hook, budget transform, and execute.after hint", async () => {

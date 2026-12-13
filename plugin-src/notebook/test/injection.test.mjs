@@ -297,7 +297,7 @@ test("a project override replaces maxInjectedTokens and alwaysLoad and ignores u
     JSON.stringify({
       alwaysLoad: ["QUESTIONS.md"],
       maxInjectedTokens: 40,
-      budgets: { "STATUS.md": 10 },
+      unknownKey: true,
     }),
   );
   const logs = [];
@@ -316,7 +316,7 @@ test("a project override replaces maxInjectedTokens and alwaysLoad and ignores u
   assert.ok(text.length <= 40 * 4);
   assert.ok(text.includes(OVER_BUDGET));
   assert.ok(
-    logs.some((line) => line.includes('key "budgets" is not supported')),
+    logs.some((line) => line.includes('key "unknownKey" is not supported')),
     "unknown override keys are logged",
   );
 });

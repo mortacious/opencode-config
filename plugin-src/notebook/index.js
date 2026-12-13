@@ -11,8 +11,9 @@
 //
 // Configuration is read fail-soft and fresh: <config>/notebook.json supplies
 // alwaysLoad (file names under lab-notebook/), injectFor (agent ids, never a
-// roster literal in this file), and maxInjectedTokens (default 2000). A
-// project may override maxInjectedTokens and alwaysLoad through
+// roster literal in this file), maxInjectedTokens (default 2000), and the
+// guard keys budgets, maxLineLength, and changelogRotateAfterLines. A project
+// may override budgets as well as maxInjectedTokens and alwaysLoad through
 // <sessionDirectory>/lab-notebook/.notebook.json; unknown keys and invalid
 // values are ignored with a debug log so a bad override never disables the
 // global config. No config, bad JSON, or a wrong shape means no injection.
@@ -36,7 +37,7 @@ import {
   countLines,
   createChangelogHintHandler,
   installBudgetGuard,
-  loadBudgetConfig,
+  loadGuardConfig,
   relativePath,
 } from "./lib/budget.js";
 
@@ -111,9 +112,10 @@ export function loadConfig(configDir) {
 }
 
 // Reads <notebook>/.notebook.json and applies the two project-scoped keys on
-// top of the global config. Unknown keys and invalid values are logged at
-// debug level and ignored, so a malformed override falls back to the global
-// values instead of failing closed.
+// top of the global config. "budgets" is recognized but not applied here: the
+// budget guard owns it (lib/budget.js). Unknown keys and invalid values are
+// logged at debug level and ignored, so a malformed override falls back to the
+// global values instead of failing closed.
 export function loadProjectConfig(notebookDir, base, log) {
   let text;
   try {
@@ -153,6 +155,9 @@ export function loadProjectConfig(notebookDir, base, log) {
           'project override "maxInjectedTokens" is not a positive integer; ignored',
         );
       }
+    } else if (key === "budgets") {
+      // A recognized key owned by the budget guard (lib/budget.js); not
+      // applied here and not logged as unsupported.
     } else {
       log('project override key "' + key + '" is not supported; ignored');
     }
@@ -452,7 +457,7 @@ function findBudgetLimit(budgets, relPath) {
 }
 
 function statusReply(directory, configDir) {
-  const config = loadBudgetConfig(configDir);
+  const config = loadGuardConfig(configDir, directory);
   if (!config || Object.keys(config.budgets).length === 0) {
     return 'notebook: no budgets configured; add "budgets" to notebook.json';
   }

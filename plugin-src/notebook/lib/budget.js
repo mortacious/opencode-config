@@ -5,7 +5,10 @@
 // Configuration is <config>/notebook.json (budgets, maxLineLength,
 // changelogRotateAfterLines), read fresh and fail-soft: a missing or malformed
 // key disables only that guard, and a target path that no budget pattern
-// matches is a no-op. Reads are never touched.
+// matches is a no-op. A project may replace the whole budgets map through
+// <sessionDirectory>/lab-notebook/.notebook.json ("budgets"); invalid entries
+// are ignored, and a malformed override falls back to the global map. Reads
+// are never touched.
 //
 // Paths are matched against the patterns relative to the session's project
 // directory. A pattern is a "/"-separated list of segments; "*" matches any
@@ -27,6 +30,8 @@ export const WRAPPED_MARKER = Symbol.for("notebook.budget.wrapped");
 
 const GUARDED_TOOLS = new Set(["write", "edit", "patch"]);
 const CHANGELOG_NAME = "CHANGELOG.md";
+const NOTEBOOK_DIR = "lab-notebook";
+const PROJECT_CONFIG = ".notebook.json";
 
 function isPlainObject(value) {
   return Boolean(value) && typeof value === "object" && !Array.isArray(value);
@@ -70,6 +75,103 @@ export function loadBudgetConfig(configDir) {
     return null;
   }
   return { budgets, maxLineLength, changelogRotateAfterLines };
+}
+
+function debugLog(logger, message) {
+  try {
+    if (logger && typeof logger.debug === "function") {
+      logger.debug("[notebook] " + message);
+    }
+  } catch {
+    // A log must never fail the guard.
+  }
+}
+
+function warnLog(logger, message) {
+  try {
+    if (logger && typeof logger.warn === "function") {
+      logger.warn("[notebook] " + message);
+    } else {
+      debugLog(logger, message);
+    }
+  } catch {
+    // A log must never fail the guard.
+  }
+}
+
+// Reads the project-scoped budget override at
+// <directory>/lab-notebook/.notebook.json. Returns a validated glob-to-limit
+// map, or null when the override is absent, malformed, or has no valid entry;
+// a null result keeps the global budgets. Non-budget keys belong to the
+// injection override and are ignored here. Any read or parse error is a null
+// override, never a broken write path.
+export function loadProjectBudgets(directory, logger = console) {
+  if (typeof directory !== "string" || directory === "") return null;
+  let text;
+  try {
+    text = fs.readFileSync(
+      join(directory, NOTEBOOK_DIR, PROJECT_CONFIG),
+      "utf8",
+    );
+  } catch {
+    return null;
+  }
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    debugLog(logger, "project budget override is not valid JSON; ignored");
+    return null;
+  }
+  if (!isPlainObject(data)) {
+    debugLog(logger, "project budget override is not an object; ignored");
+    return null;
+  }
+  if (!Object.prototype.hasOwnProperty.call(data, "budgets")) return null;
+  if (!isPlainObject(data.budgets)) {
+    debugLog(
+      logger,
+      'project budget override "budgets" is not an object; ignored',
+    );
+    return null;
+  }
+  const budgets = validLimitMap(data.budgets);
+  let invalid = 0;
+  for (const [pattern, limit] of Object.entries(data.budgets)) {
+    if (!(pattern !== "" && Number.isInteger(limit) && limit > 0)) invalid += 1;
+  }
+  if (invalid > 0) {
+    warnLog(
+      logger,
+      'project budget override "budgets" has ' +
+        invalid +
+        " invalid entries; ignored",
+    );
+  }
+  // Conservative fallback: an empty or all-invalid override keeps the global
+  // budgets rather than disabling the guard.
+  if (Object.keys(budgets).length === 0) {
+    debugLog(
+      logger,
+      'project budget override "budgets" has no valid entries; ignored',
+    );
+    return null;
+  }
+  return budgets;
+}
+
+// The effective guard config: the global guard keys with a project override of
+// the whole budgets map. An override without a valid budgets map keeps the
+// global map. Returns null when neither source supplies a guard key.
+export function loadGuardConfig(configDir, directory, logger = console) {
+  const base = loadBudgetConfig(configDir);
+  const budgets = loadProjectBudgets(directory, logger);
+  if (budgets === null) return base;
+  return {
+    budgets,
+    maxLineLength: base ? base.maxLineLength : {},
+    changelogRotateAfterLines: base ? base.changelogRotateAfterLines : null,
+  };
 }
 
 // Normalizes CRLF so a Windows line break counts as one line terminator.
@@ -339,14 +441,20 @@ function readCurrentText(directory, relPath) {
 
 // Decision core for one tool call: returns a refusal message or null. Any
 // bookkeeping failure is a no-op; only a computed refusal is returned.
-async function refusalForCall({ toolName, input, context, configDir, getSession }) {
+async function refusalForCall({
+  toolName,
+  input,
+  context,
+  configDir,
+  getSession,
+  logger = console,
+}) {
   try {
-    const config = loadBudgetConfig(configDir);
-    if (!config) return null;
+    if (!GUARDED_TOOLS.has(toolName)) return null;
     const directory = await projectDirectory(getSession, context && context.sessionID);
     if (!directory) return null;
-
-    if (!GUARDED_TOOLS.has(toolName)) return null;
+    const config = loadGuardConfig(configDir, directory, logger);
+    if (!config) return null;
 
     if (toolName === "patch") {
       if (!isPlainObject(input) || typeof input.patchText !== "string") {
@@ -404,6 +512,7 @@ export function installBudgetGuard({
           context,
           configDir,
           getSession,
+          logger,
         });
         if (refusal) {
           throw new ToolError({

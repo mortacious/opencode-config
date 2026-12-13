@@ -40,7 +40,9 @@ If no, do not write.
 
 ## Budgets
 
-`notebook.json` sets per-file line budgets, `maxLineLength`, and changelog rotation. When a write
+`notebook.json` sets per-file line budgets, `maxLineLength`, and changelog rotation. A project may
+override the line budgets in `lab-notebook/.notebook.json` (`budgets`; the whole map is replaced).
+When a write
 is refused for a budget, or the snapshot shows `notebook over budget: run consolidation`: condense,
 move detail into the owning record, or archive. Never split a file just to dodge the budget.
 

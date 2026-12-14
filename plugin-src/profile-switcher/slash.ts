@@ -8,7 +8,8 @@
 //                            /profile command (it owns parsing and the
 //                            one-line reply), so the two surfaces cannot
 //                            drift; malformed commands forward too and get
-//                            the server's usage line.
+//                            the server's usage line, and so does a lone
+//                            lifecycle verb (`new` / `edit` / `rm`).
 //
 // Kept free of plugin imports so a plain-node test can import it directly.
 // All files ASCII only.
@@ -36,6 +37,16 @@ export function routeProfileSlash(input: string | undefined): ProfileSlashRoute 
     if (parts.length === 2) return { action: "switch", name: parts[1] };
     // "set" alone or extra tokens: let the server answer with the usage line.
     return { action: "forward", text: rest };
+  }
+  // A lone lifecycle verb has no arguments yet: forward it so the server
+  // answers with its parse error/usage instead of switching to a profile
+  // named "new", "edit", or "rm" (a profile with such a name is still
+  // reachable through "set <name>").
+  if (
+    parts.length === 1 &&
+    (parts[0] === "new" || parts[0] === "edit" || parts[0] === "rm")
+  ) {
+    return { action: "forward", text: parts[0] };
   }
   if (parts.length === 1) return { action: "switch", name: parts[0] };
   // Not a profile name (profile names are one path segment): usage line from

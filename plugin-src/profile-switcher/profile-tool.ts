@@ -80,6 +80,15 @@ export const profileToolInputSchema = {
       description:
         "Profile spec (roles, agents, defaultRole, escalation, tools); " +
         "required for create and update, ignored for remove.",
+      additionalProperties: false,
+      properties: {
+        name: { type: "string" },
+        roles: { type: "object" },
+        agents: { type: "object" },
+        defaultRole: { type: "string" },
+        escalation: { type: "array", items: { type: "string" } },
+        tools: { type: "object" },
+      },
     },
     base: {
       type: "string",

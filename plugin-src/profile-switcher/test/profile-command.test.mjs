@@ -462,6 +462,83 @@ test("a multi-line lifecycle message collapses into one line", async () => {
   assert.equal(reply.includes("\n"), false);
 });
 
+test("create/update replies surface the note count and the first note", async () => {
+  const { deps } = makeDeps({
+    lifecycle: async (parsed) => ({
+      ok: true,
+      action: parsed.action === "new" ? "create" : "update",
+      name: parsed.name,
+      files: [
+        "/profiles/demo/roles.json",
+        "/profiles/demo/opencode.jsonc",
+        "/profiles/demo/profile.json",
+      ],
+      // A multi-line first note must land on the same reply line; only the
+      // first note is shown.
+      notes: [
+        'implicit base profile "default" has no readable\n  roles.json; built from scratch',
+        "second note is not shown",
+      ],
+      roles: ["high"],
+      defaultRole: "high",
+    }),
+  });
+  const created = await runProfileCommand(
+    '/profile new demo {"roles":{}}',
+    deps
+  );
+  assert.equal(
+    created,
+    'profile: create demo: roles=1; default=high; files=3; notes=2; note: implicit base profile "default" has no readable roles.json; built from scratch'
+  );
+  assert.equal(created.includes("\n"), false);
+  const updated = await runProfileCommand(
+    '/profile edit demo {"roles":{}}',
+    deps
+  );
+  assert.equal(
+    updated,
+    'profile: update demo: roles=1; default=high; files=3; notes=2; note: implicit base profile "default" has no readable roles.json; built from scratch'
+  );
+});
+
+test("update replies keep delta before the note count", async () => {
+  const { deps } = makeDeps({
+    lifecycle: async (parsed) => ({
+      ok: true,
+      action: "update",
+      name: parsed.name,
+      files: ["/profiles/demo/roles.json"],
+      notes: ["active profile: the change applies on the next switch"],
+      roles: ["high", "low"],
+      defaultRole: "high",
+      delta: ['role + "high" model'],
+    }),
+  });
+  assert.equal(
+    await runProfileCommand('/profile edit demo {"roles":{}}', deps),
+    "profile: update demo: roles=2; default=high; files=1; delta=1; notes=1; note: active profile: the change applies on the next switch"
+  );
+});
+
+test("remove replies keep their formatting even when notes are present", async () => {
+  const { deps } = makeDeps({
+    lifecycle: async (parsed) => ({
+      ok: true,
+      action: "remove",
+      name: parsed.name,
+      files: ["/profiles/demo/roles.json"],
+      notes: ["stale .active-profile reference(s) remain: demo"],
+      references: ["/profiles/demo"],
+      roles: [],
+    }),
+  });
+  assert.equal(
+    await runProfileCommand("/profile rm demo --yes", deps),
+    "profile: removed demo: files=1; references=1"
+  );
+});
+
 test("a write with no lifecycle dep replies without throwing", async () => {
   for (const text of [
     '/profile new demo {"roles":{}}',

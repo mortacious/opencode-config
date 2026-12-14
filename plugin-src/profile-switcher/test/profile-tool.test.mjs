@@ -173,6 +173,82 @@ test("tool definition: name, codemode off, strict input schema, object output", 
   assert.match(tool.description, /\.active-profile/);
 });
 
+test("input schema rejects a misspelled top-level spec key", () => {
+  const specSchema = profileToolInputSchema.properties.spec;
+  assert.equal(specSchema.type, "object");
+  assert.equal(specSchema.additionalProperties, false);
+  assert.deepEqual(Object.keys(specSchema.properties).sort(), [
+    "agents",
+    "defaultRole",
+    "escalation",
+    "name",
+    "roles",
+    "tools",
+  ]);
+  // Minimal JSON Schema check for the subset this schema uses: object property
+  // whitelisting (additionalProperties: false), the type tags above, and
+  // arrays of one item type.
+  const accepts = (schema, value) => {
+    if (schema.type === "object") {
+      if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return false;
+      }
+      const properties = schema.properties ?? {};
+      for (const [key, child] of Object.entries(value)) {
+        const property = properties[key];
+        if (property === undefined) {
+          if (schema.additionalProperties === false) return false;
+          continue;
+        }
+        if (!accepts(property, child)) return false;
+      }
+      return true;
+    }
+    if (schema.type === "string") return typeof value === "string";
+    if (schema.type === "array") {
+      return (
+        Array.isArray(value) &&
+        value.every((item) => accepts(schema.items, item))
+      );
+    }
+    return true;
+  };
+  // The correctly spelled spec is accepted, including `name` and free-form
+  // role entries...
+  assert.equal(
+    accepts(profileToolInputSchema, {
+      action: "create",
+      name: "work",
+      spec: {
+        name: "work",
+        roles: { high: { model: "p/m", description: "d", tags: ["x"] } },
+        agents: { orchestrator: "high" },
+        defaultRole: "high",
+        escalation: ["high"],
+        tools: { deny: ["bash"] },
+      },
+    }),
+    true
+  );
+  // ...while a misspelled or mistyped top-level key is rejected.
+  for (const spec of [
+    { roles: {}, defaultrole: "high" },
+    { roles: {}, escalations: ["high"] },
+    { agents: {}, role: "high" },
+    { roles: {}, escalation: "high" },
+  ]) {
+    assert.equal(
+      accepts(profileToolInputSchema, {
+        action: "create",
+        name: "work",
+        spec,
+      }),
+      false,
+      JSON.stringify(spec)
+    );
+  }
+});
+
 test("create maps name/spec/base to lifecycle.create and returns output", async () => {
   const { tool, calls, env, envBuilds } = makeHarness();
   const spec = { roles: { alpha: { model: "p/m", description: "d" } } };

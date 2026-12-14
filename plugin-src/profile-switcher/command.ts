@@ -277,9 +277,10 @@ function oneLine(text: string): string {
 }
 
 // One reply line for a lifecycle result: a create/update success lists the
-// role count, the default role, and the file count (plus the delta line count
-// when the operation reports a delta); a remove success lists the file count
-// and any leftover references; a failure is `profile: <code>: <message>`.
+// role count, the default role, the file count (plus the delta line count
+// when the operation reports a delta), the lifecycle note count, and the
+// first lifecycle note when there is one; a remove success lists the file
+// count and any leftover references; a failure is `profile: <code>: <message>`.
 function lifecycleReply(result: LifecycleResult): string {
   if (!result.ok) {
     return oneLine("profile: " + result.code + ": " + result.message);
@@ -303,14 +304,15 @@ function lifecycleReply(result: LifecycleResult): string {
   if (result.delta !== undefined) {
     fields.push("delta=" + result.delta.length);
   }
-  return oneLine(
-    "profile: " +
-      result.action +
-      " " +
-      result.name +
-      ": " +
-      fields.join("; ")
-  );
+  if (result.notes.length > 0) {
+    fields.push("notes=" + result.notes.length);
+  }
+  let reply =
+    "profile: " + result.action + " " + result.name + ": " + fields.join("; ");
+  if (result.notes.length > 0) {
+    reply += "; note: " + result.notes[0];
+  }
+  return oneLine(reply);
 }
 
 export async function runProfileCommand(

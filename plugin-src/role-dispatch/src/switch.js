@@ -45,6 +45,25 @@ function errorText(error) {
   return error && error.message ? error.message : String(error);
 }
 
+// One-line switch record: the console is the only server-side journal this
+// plugin has, and a switch is the event worth tracing. Logging must never
+// break a switch, so both helpers swallow console failures.
+function logInfo(message) {
+  try {
+    console.info(message);
+  } catch {
+    // logging is best effort
+  }
+}
+
+function logWarn(message) {
+  try {
+    console.warn(message);
+  } catch {
+    // logging is best effort
+  }
+}
+
 function sessionIdOf(session) {
   if (!session || typeof session !== "object") return "";
   if (typeof session.id === "string" && session.id !== "") return session.id;
@@ -344,10 +363,32 @@ export async function switchProfile({
         ? ctx.location.directory
         : "";
 
-  if (location !== "") {
-    writeActiveName({ profilesDir, locationDir: location, name: requested });
+  let statePath = "";
+  try {
+    if (location !== "") {
+      writeActiveName({ profilesDir, locationDir: location, name: requested });
+    }
+    const written = writeActiveName({ profilesDir, name: requested });
+    statePath = written && typeof written.path === "string" ? written.path : "";
+  } catch (error) {
+    logWarn(
+      "[role-dispatch] switch write failed for " +
+        requested +
+        " location=" +
+        (location || "global") +
+        ": " +
+        errorText(error),
+    );
+    throw error;
   }
-  writeActiveName({ profilesDir, name: requested });
+  logInfo(
+    "[role-dispatch] switched " +
+      requested +
+      " location=" +
+      (location || "global") +
+      " state=" +
+      statePath,
+  );
 
   const report = {
     name: requested,

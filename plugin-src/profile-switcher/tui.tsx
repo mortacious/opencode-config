@@ -26,9 +26,9 @@
 //   cleanup.
 // - Active snapshot refresh: one refreshCurrent() helper re-reads rpc current()
 //   from the mount, the rpc "changed" event, and a debounced listener on core
-//   agent changes (agent.updated / agent.created, with a 2s poll fallback), so
-//   a switch made by another plugin (role-dispatch's /roles) updates this
-//   sidebar without a restart.
+//   agent changes (agent.updated / agent.created) plus an always-running 2s
+//   poll, so a switch made by another plugin (role-dispatch's /roles) updates
+//   this sidebar without a restart.
 //
 // Resilience: plugin setup runs OUTSIDE the host's Solid component tree, so
 // context.keymap.layer() cannot be called directly (it resolves a
@@ -87,7 +87,8 @@ const TAB_RECLAIM_DEBOUNCE_MS = 300;
 // agents in a burst, so the listener coalesces them into one rpc current().
 const AGENT_REFRESH_DEBOUNCE_MS = 150;
 
-// Poll fallback for hosts that expose no core agent data events.
+// Guaranteed refresh cadence: the poll runs even when the core agent events
+// are available, because a missed event must still converge.
 const AGENT_REFRESH_POLL_MS = 2000;
 
 // Structured ModelRef -> the normalized "providerID/id#variant" ref string the
@@ -428,10 +429,10 @@ export default Plugin.define({
       agentRefreshTimer = undefined;
     });
 
-    // Subscribe to each agent event independently. The 2s poll is only a
-    // fallback for when agent.updated could not be subscribed; a partial
-    // subscription must not be mixed with the poll.
-    let agentUpdatedSubscribed = false;
+    // Subscribe to each agent event independently for immediacy. The 2s poll
+    // below still runs ALWAYS: a missed event (no data bus, a partial
+    // subscription, a switch whose agent update never fires) must not leave
+    // the sidebar stale, so the poll is a guarantee, not a fallback.
     try {
       if (!context.data) throw new Error("no data bus");
       const subscribe = context.data.on.bind(context.data) as unknown as (
@@ -440,7 +441,6 @@ export default Plugin.define({
       ) => () => void;
       try {
         disposers.push(subscribe("agent.updated", scheduleCurrentRefresh));
-        agentUpdatedSubscribed = true;
       } catch (err) {
         degrade("agent.updated subscription", err);
       }
@@ -452,15 +452,16 @@ export default Plugin.define({
     } catch (err) {
       degrade("agent change subscription", err);
     }
-    if (!agentUpdatedSubscribed) {
-      const poll = setInterval(() => {
-        if (agentRefreshDisposed) return;
-        void refreshCurrent().catch(() => {
-          // best-effort: keep the last known snapshot
-        });
-      }, AGENT_REFRESH_POLL_MS);
-      disposers.push(() => clearInterval(poll));
-    }
+
+    // Exactly one interval per plugin load; the disposed flag is set by the
+    // disposer registered above, so a tick racing cleanup does nothing.
+    const poll = setInterval(() => {
+      if (agentRefreshDisposed) return;
+      void refreshCurrent().catch(() => {
+        // best-effort: keep the last known snapshot
+      });
+    }, AGENT_REFRESH_POLL_MS);
+    disposers.push(() => clearInterval(poll));
 
     async function switchTo(name: string): Promise<void> {
       try {

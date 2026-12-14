@@ -132,3 +132,20 @@ test("no record resolves to default and default is always usable", () => {
   assert.equal(profileUsable(path.join(configDir, "profiles"), "default"), true);
   assert.equal(profileUsable(path.join(configDir, "profiles"), "cheap-local"), false);
 });
+
+test("a rewritten state file is seen by the next resolution", () => {
+  const configDir = makeConfigDir();
+  const dir = makeDir(configDir, "work");
+  addProfile(configDir, "cheap-local");
+  addProfile(configDir, "nightsense");
+  writeState(configDir, ["location\t" + dir + "\tcheap-local"]);
+  assert.equal(resolve(configDir, dir, {}).name, "cheap-local");
+
+  // The external switch path (role-dispatch's /roles) rewrites the shared
+  // record; the next read must re-resolve instead of reusing a cached name.
+  writeState(configDir, ["location\t" + dir + "\tnightsense"]);
+  assert.deepEqual(resolve(configDir, dir, {}), {
+    name: "nightsense",
+    launchSuppressed: false,
+  });
+});

@@ -5,8 +5,8 @@
 //      unknown or invalid profiles with the available names;
 //   2. persist the selection for the location and the machine-wide record;
 //   3. point the default agent at the profile's defaultRole model;
-//   4. migrate the sessions in the same directory, skipping running ones and
-//      arming one one-shot "experimental.idle" retry for the busy set;
+//   4. migrate the sessions in the same directory; a refused switch whose
+//      session still exists is busy and gets one one-shot idle retry;
 //   5. return a compact report.
 //
 // The host has no agent-default getter: the agent editor's default(id) is a
@@ -17,10 +17,13 @@
 // recent session in the location. The chosen source is reported in
 // agentUpdated.source.
 //
-// Busy sessions are retried exactly once when they next go idle. The retry
-// updates the same report object in memory (migrated/failed/errors), but the
-// immediate RPC response necessarily counts them as skipped; a caller that
-// keeps the object sees the later update.
+// Busy sessions share one "experimental.idle" hook per ctx. Each session has
+// one pending entry; a later switch for the same session replaces its model
+// without arming a second hook. The retry migrates with the latest model once,
+// then drops the entry; the hook is disposed when the map empties or the
+// plugin unloads. The retry updates the report object in memory, so the
+// immediate RPC response counts the session as skipped and a caller holding
+// the object sees the later update.
 
 import { Model } from "@opencode/plugin";
 
@@ -34,7 +37,9 @@ import {
 } from "./profile-store.js";
 
 const agentRegistrations = new WeakMap();
-const idleRegistrations = new WeakMap();
+// ctx -> { registration, sessions: Map<sessionID, { model, report }> }.
+// One experimental.idle hook per ctx; entries are the pending busy sessions.
+const idleRetries = new WeakMap();
 
 function errorText(error) {
   return error && error.message ? error.message : String(error);
@@ -90,29 +95,15 @@ async function locationSessions(ctx, locationDir) {
   return sessions;
 }
 
-async function runningSessionIds(ctx) {
-  if (!ctx || !ctx.session || typeof ctx.session.active !== "function") return new Set();
-  try {
-    const active = await ctx.session.active();
-    const ids = new Set();
-    if (active && typeof active === "object") {
-      for (const [sessionID, state] of Object.entries(active)) {
-        if (state === true || (state && state.type === "running")) ids.add(sessionID);
-      }
-    }
-    return ids;
-  } catch {
-    return new Set();
-  }
-}
-
-async function isStaleSession(ctx, sessionID) {
-  if (!ctx || !ctx.session || typeof ctx.session.get !== "function") return false;
+// Classify a refused switchModel: busy when the session still exists, stale
+// when get rejects, failed when get is unavailable (cannot confirm either).
+async function classifyRefusal(ctx, sessionID) {
+  if (!ctx || !ctx.session || typeof ctx.session.get !== "function") return "failed";
   try {
     await ctx.session.get({ sessionID });
-    return false;
+    return "busy";
   } catch {
-    return true;
+    return "stale";
   }
 }
 
@@ -204,57 +195,59 @@ async function registerAgentModel(ctx, agent, model) {
   };
 }
 
-async function releaseIdleRegistration(ctx, registration) {
-  if (registration) {
-    const tracked = idleRegistrations.get(ctx);
-    if (tracked) {
-      tracked.delete(registration);
-      if (tracked.size === 0) idleRegistrations.delete(ctx);
+async function handleIdleRetry(ctx, state, event) {
+  const sessionID = event && typeof event.sessionID === "string" ? event.sessionID : "";
+  const entry = state.sessions.get(sessionID);
+  if (!entry) return; // unknown session or already retried: no-op
+  state.sessions.delete(sessionID);
+  try {
+    await ctx.session.switchModel({ sessionID, model: entry.model });
+    entry.report.migrated += 1;
+  } catch (error) {
+    const outcome = await classifyRefusal(ctx, sessionID);
+    if (outcome === "stale") {
+      entry.report.errors.push(
+        'session "' + sessionID + '": stale on idle retry (' + errorText(error) + ")",
+      );
+    } else {
+      entry.report.failed += 1;
+      entry.report.errors.push(
+        'session "' + sessionID + '": failed on idle retry (' + errorText(error) + ")",
+      );
+    }
+  } finally {
+    if (state.sessions.size === 0) {
+      idleRetries.delete(ctx);
+      await disposeRegistration(state.registration);
     }
   }
-  await disposeRegistration(registration);
 }
 
-async function armIdleRetry({ ctx, sessionIDs, model, report }) {
+// Arm (or update) the one idle retry for a busy session. One hook serves every
+// pending session for this ctx; a later switch for the same session replaces
+// its stored model and report without registering a second hook.
+async function armIdleRetry({ ctx, sessionID, model, report }) {
   if (!ctx || !ctx.session || typeof ctx.session.hook !== "function") {
     return { ok: false, reason: 'ctx.session.hook("experimental.idle") is unavailable' };
   }
-  const pending = new Set(sessionIDs);
-  let registration = null;
 
-  const handler = async (event) => {
-    const sessionID = event && typeof event.sessionID === "string" ? event.sessionID : "";
-    if (!pending.has(sessionID)) return; // second idle event for the same session: no retry
-    pending.delete(sessionID);
+  let state = idleRetries.get(ctx);
+  if (state && state.sessions.has(sessionID)) {
+    state.sessions.set(sessionID, { model, report });
+    return { ok: true };
+  }
+
+  if (!state) {
+    state = { registration: null, sessions: new Map() };
+    const handler = (event) => handleIdleRetry(ctx, state, event);
     try {
-      await ctx.session.switchModel({ sessionID, model });
-      report.migrated += 1;
+      state.registration = await ctx.session.hook("experimental.idle", handler);
     } catch (error) {
-      if (await isStaleSession(ctx, sessionID)) {
-        report.errors.push(
-          'session "' + sessionID + '": stale on idle retry (' + errorText(error) + ")",
-        );
-      } else {
-        report.failed += 1;
-        report.errors.push(
-          'session "' + sessionID + '": failed on idle retry (' + errorText(error) + ")",
-        );
-      }
-    } finally {
-      if (pending.size === 0) await releaseIdleRegistration(ctx, registration);
+      return { ok: false, reason: "idle hook registration failed: " + errorText(error) };
     }
-  };
-
-  try {
-    registration = await ctx.session.hook("experimental.idle", handler);
-  } catch (error) {
-    return { ok: false, reason: "idle hook registration failed: " + errorText(error) };
+    idleRetries.set(ctx, state);
   }
-  if (registration) {
-    const tracked = idleRegistrations.get(ctx) || new Set();
-    tracked.add(registration);
-    idleRegistrations.set(ctx, tracked);
-  }
+  state.sessions.set(sessionID, { model, report });
   return { ok: true };
 }
 
@@ -296,18 +289,14 @@ export async function applyActiveProfileToAgent({ ctx, options, env, log } = {})
 // Switch the active profile for a location and the machine, then align the
 // default agent and the location's sessions. Throws only for profile-store or
 // argument failures; session and agent problems land in report.errors.
-// `now` is accepted for callers that want deterministic timing; this path is
-// event-driven (the one-shot idle retry), so no clock is read.
 export async function switchProfile({
   ctx,
   options,
   name,
   locationDir,
   env,
-  now,
   sessionID,
 } = {}) {
-  void now;
   const opts = options && typeof options === "object" ? options : {};
   const environment = env && typeof env === "object" ? env : process.env;
   const requested = typeof name === "string" ? name.trim() : "";
@@ -403,21 +392,24 @@ export async function switchProfile({
     return report;
   }
 
-  const running = await runningSessionIds(ctx);
-  const busy = [];
   for (const session of sessions) {
     const currentID = sessionIdOf(session);
     if (currentID === "") continue;
-    if (running.has(currentID) || session.status === "running") {
-      busy.push(currentID);
-      report.skipped += 1;
-      continue;
-    }
     try {
       await ctx.session.switchModel({ sessionID: currentID, model: parsedModel });
       report.migrated += 1;
     } catch (error) {
-      if (await isStaleSession(ctx, currentID)) {
+      const outcome = await classifyRefusal(ctx, currentID);
+      if (outcome === "busy") {
+        report.skipped += 1;
+        const armed = await armIdleRetry({
+          ctx,
+          sessionID: currentID,
+          model: parsedModel,
+          report,
+        });
+        if (!armed.ok) report.errors.push(armed.reason);
+      } else if (outcome === "stale") {
         report.errors.push(
           'session "' + currentID + '": stale (' + errorText(error) + ")",
         );
@@ -430,27 +422,16 @@ export async function switchProfile({
     }
   }
 
-  if (busy.length > 0) {
-    const armed = await armIdleRetry({
-      ctx,
-      sessionIDs: busy,
-      model: parsedModel,
-      report,
-    });
-    if (!armed.ok) report.errors.push(armed.reason);
-  }
-
   return report;
 }
 
-// Dispose the agent transform registration and any idle retry hooks owned by
+// Dispose the agent transform registration and the idle retry hook owned by
 // this plugin instance. Safe to call more than once.
 export async function disposeSwitchState(ctx) {
   if (!ctx || typeof ctx !== "object") return;
-  const idle = idleRegistrations.get(ctx);
-  const idleList = idle ? [...idle] : [];
-  idleRegistrations.delete(ctx);
-  for (const registration of idleList) await disposeRegistration(registration);
+  const idle = idleRetries.get(ctx);
+  idleRetries.delete(ctx);
+  if (idle) await disposeRegistration(idle.registration);
 
   const agent = agentRegistrations.get(ctx);
   agentRegistrations.delete(ctx);

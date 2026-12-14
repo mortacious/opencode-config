@@ -23,7 +23,9 @@ contains no provider or model ids.
 ## Install in a config repo
 
 1. Put this directory at `plugin-src/role-dispatch` (or install the package
-   from npm once published).
+   from npm once published) and install its dependencies for the TUI half:
+   `cd plugin-src/role-dispatch && npm install --no-audit --no-fund` (the
+   server half is dependency-free; `install.sh` runs this too).
 2. Create a profile store under `profiles/<name>/profile.json` (see the
    example below).
 3. Register the server plugin in `opencode.jsonc`:
@@ -124,8 +126,9 @@ options to change it. Avoid colliding with another plugin's slash command.
 - If the host has no native delegation tool with a known id (`subagent` or
   `task`), the plugin logs once and registers a `delegate` tool that errors
   with the probed ids.
-- A missing or invalid profile makes the delegate tool and the role table fail
-  soft; permission briefs and other plugins are unaffected.
+- A missing or invalid profile makes the role table fail soft (nothing is
+  injected); `delegate` calls error with the resolution details so the failure
+  is visible. Permission briefs and other plugins are unaffected.
 - The TUI half needs a live check in the target host. The parser and
   formatters are unit-tested; picker, slash registration, and toasts are
   host-provided surfaces.

@@ -27,6 +27,7 @@ import {
 } from './roles-sync.mjs';
 import { resolveProfilesDir } from '../plugin-src/role-dispatch/src/profile-store.js';
 import { validateProfile } from '../plugin-src/role-dispatch/src/profile-schema.js';
+import { convertProfile } from './roles-to-profile.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(process.argv[2] ?? path.join(HERE, '..'));
@@ -1564,6 +1565,52 @@ check('fusion-bootstrap injects no second role table', () => {
     }
   }
   return summarize(bad, 'no role-table injection found');
+});
+
+check('profiles/*/profile.json matches the roles.json conversion', () => {
+  const dir = path.join(ROOT, 'profiles');
+  if (!isDir(dir)) return { ok: true, reason: 'no profiles/' };
+  const cfg = loadBaseConfig().config;
+  const defaultAgent =
+    cfg && typeof cfg.default_agent === 'string' ? cfg.default_agent.trim() : '';
+  const bad = [];
+  let count = 0;
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue;
+    const rolesFile = path.join(dir, entry.name, 'roles.json');
+    if (!isFile(rolesFile)) continue;
+    count += 1;
+    const profileFile = path.join(dir, entry.name, 'profile.json');
+    let rolesData;
+    try {
+      rolesData = JSON.parse(readText(rolesFile));
+    } catch (error) {
+      bad.push(`${rel(rolesFile)}: not valid JSON (${firstLine(error.message)})`);
+      continue;
+    }
+    if (!isFile(profileFile)) {
+      bad.push(`${rel(profileFile)}: missing`);
+      continue;
+    }
+    let profileData;
+    try {
+      profileData = JSON.parse(readText(profileFile));
+    } catch (error) {
+      bad.push(`${rel(profileFile)}: not valid JSON (${firstLine(error.message)})`);
+      continue;
+    }
+    let expected;
+    try {
+      expected = convertProfile(entry.name, rolesData, defaultAgent, undefined);
+    } catch (error) {
+      bad.push(`${rel(rolesFile)}: ${firstLine(error.message)}`);
+      continue;
+    }
+    if (JSON.stringify(expected.profile) !== JSON.stringify(profileData)) {
+      bad.push(`${rel(profileFile)}: differs from the roles.json conversion`);
+    }
+  }
+  return summarize(bad, `${count} profile.json files match their roles.json`);
 });
 
 // ---------------------------------------------------------------------------

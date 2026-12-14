@@ -60,7 +60,6 @@ _Record the verified <change> as one commit; no rework._
 <!-- REQUIRED: a role from the injected role table. Default: the target agent's mapped role. Use the role whose description fits the work; an image input needs a role whose description covers it. -->
 
 - Role: <role name from the table>
-- Model: <literal model id of that role from the table>
 - Attempt: <1 | escalated from <role> because <one-line gap>>
 
 ## Report contract

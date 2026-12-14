@@ -428,23 +428,33 @@ export default Plugin.define({
       agentRefreshTimer = undefined;
     });
 
-    // agent.updated is part of this host's typed data event union; agent.created
-    // is not (opencode 2.3.2), so both go through a widened local view. When the
-    // data bus or an event is unavailable, the 2s poll below takes over.
-    let agentEventsSubscribed = false;
+    // Subscribe to each agent event independently. The 2s poll is only a
+    // fallback for when NEITHER subscription could be established; a partial
+    // subscription must not be mixed with the poll.
+    let agentUpdatedSubscribed = false;
+    let agentCreatedSubscribed = false;
     try {
       if (!context.data) throw new Error("no data bus");
       const subscribe = context.data.on.bind(context.data) as unknown as (
         type: string,
         handler: () => void
       ) => () => void;
-      disposers.push(subscribe("agent.updated", scheduleCurrentRefresh));
-      disposers.push(subscribe("agent.created", scheduleCurrentRefresh));
-      agentEventsSubscribed = true;
+      try {
+        disposers.push(subscribe("agent.updated", scheduleCurrentRefresh));
+        agentUpdatedSubscribed = true;
+      } catch (err) {
+        degrade("agent.updated subscription", err);
+      }
+      try {
+        disposers.push(subscribe("agent.created", scheduleCurrentRefresh));
+        agentCreatedSubscribed = true;
+      } catch (err) {
+        degrade("agent.created subscription", err);
+      }
     } catch (err) {
       degrade("agent change subscription", err);
     }
-    if (!agentEventsSubscribed) {
+    if (!agentUpdatedSubscribed && !agentCreatedSubscribed) {
       const poll = setInterval(() => {
         if (agentRefreshDisposed) return;
         void refreshCurrent().catch(() => {

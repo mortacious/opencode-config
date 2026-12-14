@@ -3,7 +3,7 @@
 //
 // The conversion is lossless for dispatch data: roles become
 // {description, model, tags?}, the role mapped to the config's default agent
-// (opencode.jsonc default_agent, default "orchestrator") becomes defaultRole,
+// (opencode.jsonc default_agent) becomes defaultRole,
 // and a valid escalation ladder is copied. Roles with an empty model are
 // omitted because the v1 schema requires a model; they were unavailable in the
 // roles.json world too. --check verifies existing files without writing.
@@ -12,7 +12,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { validateProfile } from "../plugin-src/role-dispatch/src/profile-schema.js";
 
@@ -100,9 +100,9 @@ function readDefaultAgent() {
       return config.default_agent.trim();
     }
   } catch {
-    // Fall through to the documented default.
+    // Fall through to the empty value; convertProfile reports the missing mapping.
   }
-  return "orchestrator";
+  return "";
 }
 
 function profileNames() {
@@ -120,7 +120,7 @@ function profileNames() {
     .sort();
 }
 
-function convert(name, data, defaultAgent, override) {
+export function convertProfile(name, data, defaultAgent, override) {
   const notes = [];
   if (!data || typeof data !== "object" || Array.isArray(data)) {
     throw new Error("roles.json is not an object");
@@ -261,7 +261,7 @@ function main() {
 
     let converted;
     try {
-      converted = convert(name, data, defaultAgent, override);
+      converted = convertProfile(name, data, defaultAgent, override);
     } catch (error) {
       console.error(name + ": " + error.message);
       failures += 1;
@@ -312,4 +312,6 @@ function main() {
   process.exit(failures === 0 ? 0 : 1);
 }
 
-main();
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  main();
+}

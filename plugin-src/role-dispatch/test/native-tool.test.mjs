@@ -6,15 +6,23 @@ import assert from "node:assert/strict";
 
 import { findNativeTool, stripDelegateInput } from "../src/native-tool.js";
 
-function fakeTool(id) {
+function fakeTool(id, options) {
   return {
     id,
     name: id,
     input: { type: "object" },
     description: "fake " + id,
+    ...(options === undefined ? {} : { options }),
     execute: async () => ({ content: "ok" }),
   };
 }
+
+test("findNativeTool returns the native options", () => {
+  const options = { codemode: false, permission: "subagent" };
+  const found = findNativeTool({ list: () => [fakeTool("subagent", options)] });
+  assert.equal(found.id, "subagent");
+  assert.deepEqual(found.options, options);
+});
 
 test("findNativeTool prefers subagent over task", () => {
   const editor = { list: () => [fakeTool("task"), fakeTool("subagent")] };

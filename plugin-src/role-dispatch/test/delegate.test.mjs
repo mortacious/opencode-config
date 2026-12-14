@@ -79,7 +79,7 @@ function createFakeEditor(tools) {
   };
 }
 
-function makeNative(id = "subagent") {
+function makeNative(id = "subagent", options = { codemode: false }) {
   const calls = [];
   return {
     calls,
@@ -88,7 +88,7 @@ function makeNative(id = "subagent") {
       name: id,
       input: { type: "object", properties: {}, additionalProperties: true },
       description: "fake native " + id,
-      options: { codemode: false },
+      options,
       async execute(input, context) {
         calls.push({ input, context });
         return { content: "native-result", metadata: Object.freeze({ native: true }) };
@@ -97,12 +97,13 @@ function makeNative(id = "subagent") {
   };
 }
 
-async function setup({ profilesDir, tools, directory = "/tmp/role-dispatch-work", options }) {
+async function setup({ profilesDir, tools, directory = "/tmp/role-dispatch-work", options, session }) {
   const editor = createFakeEditor(tools);
   const calls = { transforms: 0, disposals: 0 };
   const ctx = {
     options: options || { profilesDir, profile: "team" },
     location: { directory },
+    ...(session ? { session } : {}),
     tool: {
       async transform(callback) {
         calls.transforms += 1;
@@ -139,6 +140,53 @@ test("setup registers one delegate tool and disposes once", async () => {
   await dispose();
   await dispose();
   assert.equal(calls.disposals, 1);
+});
+
+test("delegate carries the native permission gate", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+
+  const plain = makeNative();
+  const plainSetup = await setup({ profilesDir, tools: [plain.tool] });
+  assert.equal(plainSetup.delegate.options.codemode, false);
+  assert.equal("permission" in plainSetup.delegate.options, false);
+
+  const gated = makeNative("subagent", { codemode: false, permission: "subagent" });
+  const gatedSetup = await setup({ profilesDir, tools: [gated.tool] });
+  assert.equal(gatedSetup.delegate.options.codemode, false);
+  assert.equal(gatedSetup.delegate.options.permission, "subagent");
+});
+
+test("delegate resolves the profile from the session directory", async () => {
+  const { root, profilesDir } = tempProfiles((dir) =>
+    putProfile(dir, "team", teamProfile()),
+  );
+  const sessionDir = path.join(root, "session-work");
+  const pluginDir = path.join(root, "plugin-work");
+  mkdirSync(sessionDir, { recursive: true });
+  mkdirSync(pluginDir, { recursive: true });
+  writeFileSync(
+    path.join(root, ".active-profile"),
+    "location\t" + sessionDir + "\tteam\n",
+  );
+
+  const native = makeNative();
+  const { delegate } = await setup({
+    profilesDir,
+    tools: [native.tool],
+    directory: pluginDir,
+    options: { profilesDir },
+    session: {
+      async get({ sessionID }) {
+        return { location: { directory: sessionDir } };
+      },
+    },
+  });
+
+  await delegate.execute(
+    { agent: "worker", description: "do", prompt: "go" },
+    { sessionID: "ses_1" },
+  );
+  assert.equal(native.calls[0].input.model, "test/provider#variant");
 });
 
 test("delegate forwards to the preferred native tool", async () => {

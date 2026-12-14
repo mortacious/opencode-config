@@ -45,7 +45,33 @@ function toolError(message) {
   return new ToolError({ message, metadata: { roleDispatch: message } });
 }
 
-function profileForCall(options, ctx) {
+// Resolve the directory that scopes the profile: the session's own location
+// when the host can supply it, otherwise the plugin's location.
+async function sessionDirectory(ctx, sessionID) {
+  if (
+    ctx &&
+    ctx.session &&
+    typeof ctx.session.get === "function" &&
+    typeof sessionID === "string" &&
+    sessionID !== ""
+  ) {
+    try {
+      const info = await ctx.session.get({ sessionID });
+      const directory =
+        info && info.location && typeof info.location.directory === "string"
+          ? info.location.directory
+          : "";
+      if (directory !== "") return directory;
+    } catch {
+      // Fall back to the plugin location.
+    }
+  }
+  return ctx && ctx.location && typeof ctx.location.directory === "string"
+    ? ctx.location.directory
+    : undefined;
+}
+
+async function profileForCall(options, ctx, sessionID) {
   let profilesDir;
   try {
     profilesDir = resolvePluginProfilesDir({ optionDir: options.profilesDir });
@@ -56,7 +82,7 @@ function profileForCall(options, ctx) {
   const active = loadActiveProfile({
     profilesDir,
     optionProfile: options.profile,
-    locationDir: ctx && ctx.location ? ctx.location.directory : undefined,
+    locationDir: await sessionDirectory(ctx, sessionID),
     env: process.env,
   });
   if (!active.ok) {
@@ -103,6 +129,16 @@ function withRoleMetadata(result, role, model) {
 
 export function createDelegateTool({ ctx, options, native }) {
   const opts = options && typeof options === "object" ? options : {};
+  const nativeOptions =
+    native && native.options && typeof native.options === "object" ? native.options : {};
+  const toolOptions = { codemode: false };
+  // Carry a declarative native permission gate when the host exposes one.
+  // The installed native subagent tool's options are {codemode:false}, so on
+  // this host there is no permission field to copy; the native execute is the
+  // gate. Keep the copy for hosts that do expose one.
+  if (nativeOptions.permission !== undefined) {
+    toolOptions.permission = nativeOptions.permission;
+  }
   return {
     name: "delegate",
     description:
@@ -111,7 +147,7 @@ export function createDelegateTool({ ctx, options, native }) {
       "into the native delegation call. Native arguments (agent, description, " +
       "prompt, background, workdir, sessionID, task_id, ...) are forwarded " +
       "unchanged.",
-    options: { codemode: false },
+    options: toolOptions,
     input: DELEGATE_INPUT_SCHEMA,
     execute: async (input, context) => {
       if (!native || typeof native.execute !== "function") {
@@ -121,7 +157,11 @@ export function createDelegateTool({ ctx, options, native }) {
         );
       }
 
-      const profile = profileForCall(opts, ctx);
+      const profile = await profileForCall(
+        opts,
+        ctx,
+        context && typeof context.sessionID === "string" ? context.sessionID : undefined,
+      );
       const requested =
         input && typeof input === "object" && typeof input.role === "string"
           ? input.role.trim()

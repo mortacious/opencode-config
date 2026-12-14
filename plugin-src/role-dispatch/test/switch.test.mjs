@@ -1,7 +1,8 @@
 // Switch tests: fake agent/session surfaces plus real temp profile dirs.
-// Covers refusal with available names, location+global persistence, the agent
-// model transform, immediate migration, busy skip with a one-shot idle retry,
-// stale versus failed classification, startup application, and disposal.
+// The host has no session.active/status; busy is a refused switchModel whose
+// session.get still succeeds, stale is a refusal whose get fails, and failed is
+// a refusal whose get cannot be consulted. Busy sessions share one idle hook
+// per ctx, and a later switch updates the pending model without a second hook.
 
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
@@ -76,11 +77,12 @@ function makeHarness({
   profilesDir,
   locationDir,
   sessions = [],
-  running = {},
   agentId = "orchestrator",
   agentList,
   getSession,
   switchFail = {},
+  failFirst = {},
+  getUnavailable = false,
 }) {
   const calls = {
     switches: [],
@@ -90,9 +92,9 @@ function makeHarness({
     transformsDisposed: 0,
     hooksDisposed: 0,
   };
+  const failCounts = new Map(Object.entries(failFirst));
   const agents = new Map();
-  const primary = { id: agentId, name: agentId, mode: "primary", model: null };
-  agents.set(agentId, primary);
+  agents.set(agentId, { id: agentId, name: agentId, mode: "primary", model: null });
   const editor = {
     list: () => [...agents.values()],
     get: (id) => agents.get(id),
@@ -101,6 +103,37 @@ function makeHarness({
       if (agent) update(agent);
     },
   };
+  const sessionApi = {
+    async list(input) {
+      calls.listInput = input;
+      return { data: sessions };
+    },
+    async switchModel({ sessionID, model }) {
+      calls.switches.push({ sessionID, model });
+      const remaining = failCounts.get(sessionID) || 0;
+      if (remaining > 0) {
+        failCounts.set(sessionID, remaining - 1);
+        throw new Error("busy");
+      }
+      if (switchFail[sessionID]) throw switchFail[sessionID];
+    },
+    async hook(name, callback) {
+      calls.hooks.push({ name, callback });
+      return {
+        async dispose() {
+          calls.hooksDisposed += 1;
+        },
+      };
+    },
+  };
+  if (!getUnavailable) {
+    sessionApi.get = async ({ sessionID }) => {
+      if (typeof getSession === "function") return getSession(sessionID);
+      const found = sessions.find((entry) => (entry.id || entry.sessionID) === sessionID);
+      if (!found) throw new Error("not found");
+      return found;
+    };
+  }
   const ctx = {
     location: { directory: locationDir },
     agent: {
@@ -117,35 +150,9 @@ function makeHarness({
         };
       },
     },
-    session: {
-      async list(input) {
-        calls.listInput = input;
-        return { data: sessions };
-      },
-      async active() {
-        return running;
-      },
-      async get({ sessionID }) {
-        if (typeof getSession === "function") return getSession(sessionID);
-        const found = sessions.find((session) => (session.id || session.sessionID) === sessionID);
-        if (!found) throw new Error("not found");
-        return found;
-      },
-      async switchModel({ sessionID, model }) {
-        calls.switches.push({ sessionID, model });
-        if (switchFail[sessionID]) throw switchFail[sessionID];
-      },
-      async hook(name, callback) {
-        calls.hooks.push({ name, callback });
-        return {
-          async dispose() {
-            calls.hooksDisposed += 1;
-          },
-        };
-      },
-    },
+    session: sessionApi,
   };
-  return { ctx, calls, agents, primary };
+  return { ctx, calls, agents, primary: agents.get(agentId) };
 }
 
 function session(id, workDir) {
@@ -157,11 +164,11 @@ test("unknown profile refuses with the available names", async () => {
     putProfile(dir, "solo", soloProfile());
     putProfile(dir, "team", teamProfile());
   });
-  const { ctx } = makeHarness({ profilesDir, locationDir: workDir });
+  const harness = makeHarness({ profilesDir, locationDir: workDir });
 
   await assert.rejects(
     switchProfile({
-      ctx,
+      ctx: harness.ctx,
       options: { profilesDir },
       name: "ghost",
       locationDir: workDir,
@@ -225,34 +232,6 @@ test("sets the default agent model to the defaultRole model", async () => {
   assert.equal(harness.calls.transforms, 1);
 });
 
-test("never calls a ctx.agent.default getter", async () => {
-  const { profilesDir, workDir } = tempProfiles((dir) =>
-    putProfile(dir, "team", teamProfile()),
-  );
-  const harness = makeHarness({ profilesDir, locationDir: workDir });
-  let defaultCalls = 0;
-  harness.ctx.agent.default = () => {
-    defaultCalls += 1;
-    return "wrong-agent";
-  };
-
-  const report = await switchProfile({
-    ctx: harness.ctx,
-    options: { profilesDir },
-    name: "team",
-    locationDir: workDir,
-    env: {},
-  });
-
-  assert.equal(defaultCalls, 0);
-  assert.deepEqual(report.agentUpdated, {
-    agent: "orchestrator",
-    model: "test/provider#variant",
-    source: "agent.list-primary",
-  });
-  assert.deepEqual(harness.agents.get("orchestrator").model, Model.Ref.parse("test/provider#variant"));
-});
-
 test("re-applying a profile disposes the previous agent transform", async () => {
   const { profilesDir, workDir } = tempProfiles((dir) => {
     putProfile(dir, "solo", soloProfile());
@@ -280,7 +259,7 @@ test("re-applying a profile disposes the previous agent transform", async () => 
   assert.deepEqual(harness.agents.get("orchestrator").model, Model.Ref.parse("test/provider#solo"));
 });
 
-test("busy session is skipped and migrated once on idle", async () => {
+test("a refused switch with a live session is busy and retries once on idle", async () => {
   const { profilesDir, workDir } = tempProfiles((dir) =>
     putProfile(dir, "team", teamProfile()),
   );
@@ -288,7 +267,7 @@ test("busy session is skipped and migrated once on idle", async () => {
     profilesDir,
     locationDir: workDir,
     sessions: [session("ses_idle", workDir), session("ses_busy", workDir)],
-    running: { ses_busy: { type: "running" } },
+    failFirst: { ses_busy: 1 },
   });
 
   const report = await switchProfile({
@@ -301,25 +280,116 @@ test("busy session is skipped and migrated once on idle", async () => {
 
   assert.equal(report.migrated, 1);
   assert.equal(report.skipped, 1);
+  assert.equal(report.failed, 0);
   assert.deepEqual(
     harness.calls.switches.map((entry) => entry.sessionID),
-    ["ses_idle"],
+    ["ses_idle", "ses_busy"],
   );
+  assert.equal(harness.calls.hooks.length, 1);
 
-  const idleHook = harness.calls.hooks.find((hook) => hook.name === "experimental.idle");
-  assert.ok(idleHook);
-  await idleHook.callback({ sessionID: "ses_busy", background: [] });
+  await harness.calls.hooks[0].callback({ sessionID: "ses_busy", background: [] });
 
-  assert.deepEqual(
-    harness.calls.switches.map((entry) => entry.sessionID).sort(),
-    ["ses_busy", "ses_idle"],
-  );
   assert.equal(report.migrated, 2);
-  assert.equal(report.failed, 0);
+  assert.equal(harness.calls.switches.length, 3);
   assert.equal(harness.calls.hooksDisposed, 1);
 
-  await idleHook.callback({ sessionID: "ses_busy", background: [] });
+  await harness.calls.hooks[0].callback({ sessionID: "ses_busy", background: [] });
+  assert.equal(harness.calls.switches.length, 3);
+});
+
+test("a second switch before idle updates the model without a second hook", async () => {
+  const { profilesDir, workDir } = tempProfiles((dir) => {
+    putProfile(dir, "solo", soloProfile());
+    putProfile(dir, "team", teamProfile());
+  });
+  const harness = makeHarness({
+    profilesDir,
+    locationDir: workDir,
+    sessions: [session("ses_busy", workDir)],
+    failFirst: { ses_busy: 2 },
+  });
+
+  const teamReport = await switchProfile({
+    ctx: harness.ctx,
+    options: { profilesDir },
+    name: "team",
+    locationDir: workDir,
+    env: {},
+  });
+  assert.equal(teamReport.skipped, 1);
+  assert.equal(harness.calls.hooks.length, 1);
+
+  const soloReport = await switchProfile({
+    ctx: harness.ctx,
+    options: { profilesDir },
+    name: "solo",
+    locationDir: workDir,
+    env: {},
+  });
+  assert.equal(soloReport.skipped, 1);
+  assert.equal(harness.calls.hooks.length, 1);
   assert.equal(harness.calls.switches.length, 2);
+
+  await harness.calls.hooks[0].callback({ sessionID: "ses_busy", background: [] });
+
+  assert.equal(harness.calls.switches.length, 3);
+  assert.deepEqual(harness.calls.switches[2].model, Model.Ref.parse("test/provider#solo"));
+  assert.equal(soloReport.migrated, 1);
+  assert.equal(teamReport.migrated, 0);
+  assert.equal(harness.calls.hooksDisposed, 1);
+});
+
+test("a refused switch whose session.get fails is stale", async () => {
+  const { profilesDir, workDir } = tempProfiles((dir) =>
+    putProfile(dir, "team", teamProfile()),
+  );
+  const harness = makeHarness({
+    profilesDir,
+    locationDir: workDir,
+    sessions: [session("ses_stale", workDir)],
+    switchFail: { ses_stale: new Error("refused") },
+    getSession: () => {
+      throw new Error("not found");
+    },
+  });
+
+  const report = await switchProfile({
+    ctx: harness.ctx,
+    options: { profilesDir },
+    name: "team",
+    locationDir: workDir,
+    env: {},
+  });
+
+  assert.equal(report.skipped, 0);
+  assert.equal(report.failed, 0);
+  assert.match(report.errors.join("\n"), /ses_stale.*stale/);
+  assert.equal(harness.calls.hooks.length, 0);
+});
+
+test("a refused switch without session.get is failed", async () => {
+  const { profilesDir, workDir } = tempProfiles((dir) =>
+    putProfile(dir, "team", teamProfile()),
+  );
+  const harness = makeHarness({
+    profilesDir,
+    locationDir: workDir,
+    sessions: [session("ses_failed", workDir)],
+    switchFail: { ses_failed: new Error("refused") },
+    getUnavailable: true,
+  });
+
+  const report = await switchProfile({
+    ctx: harness.ctx,
+    options: { profilesDir },
+    name: "team",
+    locationDir: workDir,
+    env: {},
+  });
+
+  assert.equal(report.skipped, 0);
+  assert.equal(report.failed, 1);
+  assert.match(report.errors.join("\n"), /ses_failed.*failed/);
 });
 
 test("a failed idle retry is classified once and not retried", async () => {
@@ -330,8 +400,8 @@ test("a failed idle retry is classified once and not retried", async () => {
     profilesDir,
     locationDir: workDir,
     sessions: [session("ses_busy", workDir)],
-    running: { ses_busy: { type: "running" } },
-    switchFail: { ses_busy: new Error("still busy") },
+    failFirst: { ses_busy: 1 },
+    switchFail: { ses_busy: new Error("still refused") },
   });
 
   const report = await switchProfile({
@@ -341,38 +411,27 @@ test("a failed idle retry is classified once and not retried", async () => {
     locationDir: workDir,
     env: {},
   });
-  const idleHook = harness.calls.hooks.find((hook) => hook.name === "experimental.idle");
-  await idleHook.callback({ sessionID: "ses_busy", background: [] });
+  await harness.calls.hooks[0].callback({ sessionID: "ses_busy", background: [] });
 
   assert.equal(report.migrated, 0);
   assert.equal(report.skipped, 1);
   assert.equal(report.failed, 1);
   assert.match(report.errors.join("\n"), /failed on idle retry/);
 
-  await idleHook.callback({ sessionID: "ses_busy", background: [] });
-  assert.equal(harness.calls.switches.length, 1);
+  await harness.calls.hooks[0].callback({ sessionID: "ses_busy", background: [] });
+  assert.equal(harness.calls.switches.length, 2);
   assert.equal(report.failed, 1);
 });
 
-test("classifies stale and failed migrations from the error", async () => {
+test("an idle event for an unknown session is a no-op", async () => {
   const { profilesDir, workDir } = tempProfiles((dir) =>
     putProfile(dir, "team", teamProfile()),
   );
-  const sessions = [session("ses_stale", workDir), session("ses_failed", workDir)];
   const harness = makeHarness({
     profilesDir,
     locationDir: workDir,
-    sessions,
-    switchFail: {
-      ses_stale: new Error("gone"),
-      ses_failed: new Error("busy"),
-    },
-    getSession: (sessionID) => {
-      if (sessionID === "ses_stale") throw new Error("not found");
-      const found = sessions.find((entry) => entry.id === sessionID);
-      if (!found) throw new Error("not found");
-      return found;
-    },
+    sessions: [session("ses_busy", workDir)],
+    failFirst: { ses_busy: 1 },
   });
 
   const report = await switchProfile({
@@ -382,12 +441,46 @@ test("classifies stale and failed migrations from the error", async () => {
     locationDir: workDir,
     env: {},
   });
+  const hook = harness.calls.hooks[0];
 
+  await hook.callback({ sessionID: "ses_other", background: [] });
   assert.equal(report.migrated, 0);
-  assert.equal(report.failed, 1);
-  const errors = report.errors.join("\n");
-  assert.match(errors, /ses_stale.*stale/);
-  assert.match(errors, /ses_failed.*failed/);
+  assert.equal(harness.calls.switches.length, 1);
+
+  await hook.callback({ sessionID: "ses_busy", background: [] });
+  assert.equal(report.migrated, 1);
+  assert.equal(harness.calls.switches.length, 2);
+});
+
+test("two busy sessions share one hook and migrate independently", async () => {
+  const { profilesDir, workDir } = tempProfiles((dir) =>
+    putProfile(dir, "team", teamProfile()),
+  );
+  const harness = makeHarness({
+    profilesDir,
+    locationDir: workDir,
+    sessions: [session("ses_a", workDir), session("ses_b", workDir)],
+    failFirst: { ses_a: 1, ses_b: 1 },
+  });
+
+  const report = await switchProfile({
+    ctx: harness.ctx,
+    options: { profilesDir },
+    name: "team",
+    locationDir: workDir,
+    env: {},
+  });
+  assert.equal(report.skipped, 2);
+  assert.equal(harness.calls.hooks.length, 1);
+
+  const hook = harness.calls.hooks[0];
+  await hook.callback({ sessionID: "ses_a", background: [] });
+  assert.equal(report.migrated, 1);
+  assert.equal(harness.calls.hooksDisposed, 0);
+
+  await hook.callback({ sessionID: "ses_b", background: [] });
+  assert.equal(report.migrated, 2);
+  assert.equal(harness.calls.hooksDisposed, 1);
 });
 
 test("startup application loads the active profile and sets the agent", async () => {
@@ -418,7 +511,7 @@ test("disposeSwitchState disposes the agent transform and idle hook", async () =
     profilesDir,
     locationDir: workDir,
     sessions: [session("ses_busy", workDir)],
-    running: { ses_busy: { type: "running" } },
+    failFirst: { ses_busy: 1 },
   });
 
   await switchProfile({

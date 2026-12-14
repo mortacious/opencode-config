@@ -126,14 +126,15 @@ One concern per task, small enough to finish in a single focused executor sessio
 
 ## Roles and escalation
 
-The active profile's `roles.json` defines the role names, their literal models, a one-line description
-of each, the `agents` default role per agent, and an `escalation` ladder (an ordered list of role
-names); fusion-bootstrap injects that table into primary context. The `agents` mapping is a default,
-not a pin. Choose the role whose description fits the task, and pass its literal model id as the
-`subagent` call's `model` parameter; when it differs from the target agent's mapped role, state the
-reason in the spec's Role section. Never hardcode a role name or model id: profiles may define
-different or additional roles. Modality is stated in the role description, so an image input needs a
-role whose description covers it.
+The generated `profiles/<name>/profile.json` defines the role names, a one-line description of
+each, the `agents` default role per agent, and an `escalation` ladder (an ordered list of role
+names); role-dispatch injects the model-free table into primary context. The `agents` mapping is a
+default, not a pin. Delegate with the `delegate` tool and a role from the table; do not pass model
+ids to native `subagent` calls. On a miss, retry one rung up and report the Attempt line with the
+prior child session id. When the role differs from the target agent's mapped role, state the reason
+in the spec's Role section. Never hardcode a role name: profiles may define different or additional
+roles. Modality is stated in the role description, so an image input needs a role whose description
+covers it.
 
 - **Start low when it is cheap.** Mechanical work starts at `smol`; normal work at the target
   agent's default role. Starting at `slow` needs a one-line reason in the spec.

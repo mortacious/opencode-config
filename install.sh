@@ -286,6 +286,18 @@ else
   echo "OK: profile-switcher plugin deps installed."
 fi
 
+# --- role-dispatch plugin package (plugin-src/role-dispatch) ---
+# Registered in opencode.jsonc "plugins" as an options object. It is a local
+# plugin package with its own dependencies (@opencode/plugin plus the
+# OpenTUI/solid peers for its ./tui entry), resolved from its own node_modules -
+# so it needs its own install step here.
+echo "Installing role-dispatch plugin deps (plugin-src/role-dispatch)..."
+if ! ( cd "$CONFIG_DIR/plugin-src/role-dispatch" && npm install --no-audit --no-fund ); then
+  echo "WARNING: failed to install role-dispatch plugin deps; the plugin will not load." >&2
+else
+  echo "OK: role-dispatch plugin deps installed."
+fi
+
 # --- subagent-view plugin package (plugin-src/subagent-view) ---
 # Registered in opencode.jsonc "plugins" as "./plugin-src/subagent-view". It is
 # a local plugin package with its own dependencies (@opencode/plugin plus the
@@ -485,6 +497,12 @@ fi
 # overlay). A sync failure aborts the bootstrap.
 echo "Syncing role-managed profile overlays..."
 node "$CONFIG_DIR/scripts/roles-sync.mjs" --all
+
+# Generic profile data is generated, not hand-edited. Warn on drift without
+# rewriting profiles during install; the operator runs the generator.
+if ! node "$CONFIG_DIR/scripts/roles-to-profile.mjs" --check; then
+  echo "WARNING: profiles/*/profile.json is out of sync with roles.json; run 'node scripts/roles-to-profile.mjs' to regenerate (install did not rewrite profiles)." >&2
+fi
 
 # --- kernel/debugger runtime prerequisites ---
 # The kernel plugin needs a host Python with jupyter_client, a kernel

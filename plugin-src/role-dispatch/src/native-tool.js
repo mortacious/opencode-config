@@ -52,7 +52,8 @@ function listEntries(editor) {
 }
 
 // The first existing delegation tool, preferring "subagent" over "task".
-// Returns {id, execute} or null.
+// Returns {id, execute, options} or null. options is the native tool's
+// declarative options object (it carries the permission gate, when present).
 export function findNativeTool(editor) {
   const entries = listEntries(editor);
   for (const wanted of NATIVE_TOOL_IDS) {
@@ -61,7 +62,7 @@ export function findNativeTool(editor) {
       if (typeof tool.execute !== "function") continue;
       const name = typeof tool.name === "string" ? tool.name : entry.id;
       if (entry.id === wanted || name === wanted) {
-        return { id: entry.id, execute: tool.execute };
+        return { id: entry.id, execute: tool.execute, options: tool.options };
       }
     }
   }

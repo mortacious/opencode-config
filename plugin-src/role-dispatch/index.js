@@ -113,7 +113,12 @@ export default Plugin.define({
       try {
         rpcRegistration = await registerRoleRpc(ctx, options);
       } catch (error) {
-        const reason = error && error.message ? error.message : String(error);
+        const reason =
+          error && error.stack
+            ? error.stack
+            : error && error.message
+              ? error.message
+              : String(error);
         console.warn("[role-dispatch] WARNING: roles RPC registration failed: " + reason);
       }
     }

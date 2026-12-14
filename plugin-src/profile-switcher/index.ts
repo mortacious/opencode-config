@@ -46,7 +46,9 @@
 // populate (per-entry window ids alone cannot express an empty set). The file
 // is never rewritten at setup; only rpc set() persists, atomically (temp file
 // + rename) after re-reading the current file so a write never clobbers
-// another location.
+// another location. External switches (role-dispatch's /roles) edit the same
+// file but never run this plugin's apply path, so every read re-resolves the
+// active name; that read path itself never persists or applies models.
 //
 // Launch and active-profile detection: the shared resolver
 // (plugin-src/shared/active-profile.js) applies one precedence order - when
@@ -511,6 +513,33 @@ export default Plugin.define({
     // base config.
     const baseModels = new Map<string, string>();
 
+    // External switches (role-dispatch's /roles, or any other writer of
+    // .active-profile) never run this plugin's apply path. Every read
+    // re-resolves the active name so the sidebar reflects that new state
+    // instead of the setup snapshot. Persistence and model application belong
+    // to the writer: this helper only refreshes this instance's read-side view
+    // (name, launch flag, and the captured map's ownership) and never writes
+    // .active-profile, applies models, or migrates sessions.
+    function refreshActiveName(): void {
+      try {
+        const next = resolveInstanceProfile({
+          configDir: CONFIG_DIR,
+          profilesDir,
+          directory: ownDirectory,
+        });
+        if (next.name !== activeName) {
+          activeName = next.name;
+          // The captured map belongs to the previous profile; clear it so
+          // currentAgentModels() reads the new overlay instead of stale pins.
+          captured = new Map();
+          log("info", "active profile changed externally", { active: activeName });
+        }
+        launchSuppressed = next.launchSuppressed;
+      } catch {
+        // keep the last known resolution
+      }
+    }
+
     // ---- session tracker -----------------------------------------------
     // Root sessions whose persisted model may be rewritten when a profile is
     // applied. Fed by the single event subscription below and seeded by the
@@ -763,6 +792,10 @@ export default Plugin.define({
         if (captured.size > 0) {
           for (const [agent, ref] of captured) map.set(agent, ref);
         } else {
+          // No transform owns this instance's view (setup-time launch
+          // suppression, or an external switch cleared the previous profile's
+          // pins): read the active name's overlay so the sidebar reports the
+          // externally selected profile's model rows.
           try {
             const parsed = readProfileFile(
               join(profilesDir, activeName, "opencode.jsonc")
@@ -1510,6 +1543,7 @@ export default Plugin.define({
     // run the same switch path; keeping them here prevents the command from
     // drifting from the RPC contract.
     async function listProfiles(): Promise<ProfileListResult> {
+      refreshActiveName();
       const profiles: ProfileListEntry[] = [];
       try {
         for (const dirent of readdirSync(profilesDir, { withFileTypes: true })) {
@@ -1527,6 +1561,7 @@ export default Plugin.define({
     }
 
     async function currentProfile(): Promise<ProfileCurrentResult> {
+      refreshActiveName();
       const roleData = currentRoles();
       return {
         active: activeName,

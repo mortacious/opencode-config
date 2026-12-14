@@ -1,6 +1,6 @@
 # Commit Task Template
 
-Copy this into a `subagent` delegation to `sidekick` after the change is verified. Every
+Copy this into a `delegate` call to `sidekick` after the change is verified. Every
 section is required: fill it, or write "none" with a reason. Delete the guidance italic lines
 before sending.
 

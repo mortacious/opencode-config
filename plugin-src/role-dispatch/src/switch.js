@@ -365,6 +365,9 @@ export async function switchProfile({
 
   let statePath = "";
   try {
+    // The dual write is intentional: the location record scopes the switch to
+    // this directory, and the global record is the fallback for directories
+    // without their own record.
     if (location !== "") {
       writeActiveName({ profilesDir, locationDir: location, name: requested });
     }

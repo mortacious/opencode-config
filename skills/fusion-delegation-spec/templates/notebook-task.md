@@ -1,6 +1,6 @@
 # Notebook Task Template
 
-Copy this into a `subagent` delegation to `sidekick` for one approved notebook index update or consolidation. Every section is required: fill it, or write "none" with a reason. Delete the guidance comment lines before sending.
+Copy this into a `delegate` call to `sidekick` for one approved notebook index update or consolidation. Every section is required: fill it, or write "none" with a reason. Delete the guidance comment lines before sending.
 
 ## Objective
 

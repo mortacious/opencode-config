@@ -1,6 +1,6 @@
 # Experiment Task Template
 
-Copy this into a `subagent` delegation for one experiment: a run, a sweep step, or a baseline reproduction. Every section is required: fill it, or write "none" with a reason. Delete the guidance comment lines before sending.
+Copy this into a `delegate` call for one experiment: a run, a sweep step, or a baseline reproduction. Every section is required: fill it, or write "none" with a reason. Delete the guidance comment lines before sending.
 
 ## Objective
 

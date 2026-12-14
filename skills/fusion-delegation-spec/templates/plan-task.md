@@ -1,6 +1,6 @@
 # Plan Task Template
 
-Copy this into a `subagent` delegation for planning. Every section is required: fill it, or write
+Copy this into a `delegate` call for planning. Every section is required: fill it, or write
 "none" with a reason. Delete the guidance italic lines before sending.
 
 ## Objective

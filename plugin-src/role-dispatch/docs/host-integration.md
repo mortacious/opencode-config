@@ -30,7 +30,7 @@ TUI command (hosts that read TUI plugin options from `cli.json`; the default
 }
 ```
 
-`profilesDir` is optional. It resolves as: option > 
+`profilesDir` is optional. It resolves as: option >
 `ROLE_DISPATCH_PROFILES_DIR` > `$XDG_CONFIG_HOME/opencode/profiles` >
 `~/.config/opencode/profiles`. A relative option resolves against the config
 repo root derived from the package location when that root has

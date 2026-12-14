@@ -502,8 +502,14 @@ export default Plugin.define({
     // ---- captured state -------------------------------------------------
     // Availability snapshot: "providerID/modelID" set from ctx.model.list().
     let availability = new Set<string>();
-    // Captured per-agent model map applied by the current transform.
+    // Captured per-agent model map applied by the current transform. It is
+    // BOTH the map the agent transform replays and the migration-consent
+    // source for the next local switch, so no read path may clear it.
     let captured = new Map<string, string>();
+    // The profile name `captured` belongs to. Empty until an apply path
+    // assigns it; a read-only external switch changes activeName but leaves
+    // both this and captured untouched.
+    let capturedProfile = "";
     // Base per-agent model refs captured once BEFORE any profile transform is
     // registered; "default" restores these explicitly. The base config file
     // (CONFIG_DIR/opencode.jsonc) is the primary source: a registry read
@@ -518,8 +524,12 @@ export default Plugin.define({
     // re-resolves the active name so the sidebar reflects that new state
     // instead of the setup snapshot. Persistence and model application belong
     // to the writer: this helper only refreshes this instance's read-side view
-    // (name, launch flag, and the captured map's ownership) and never writes
-    // .active-profile, applies models, or migrates sessions.
+    // (the name and the launch flag) and never writes .active-profile, applies
+    // models, or migrates sessions. The applied map (`captured`) is
+    // DELIBERATELY retained: it is what the agent transform still replays and
+    // the migration-consent source a later local switch needs, so a read must
+    // not touch it. Display resolves the new name separately (see
+    // currentAgentModels).
     function refreshActiveName(): void {
       try {
         const next = resolveInstanceProfile({
@@ -529,9 +539,6 @@ export default Plugin.define({
         });
         if (next.name !== activeName) {
           activeName = next.name;
-          // The captured map belongs to the previous profile; clear it so
-          // currentAgentModels() reads the new overlay instead of stale pins.
-          captured = new Map();
           log("info", "active profile changed externally", { active: activeName });
         }
         launchSuppressed = next.launchSuppressed;
@@ -777,25 +784,29 @@ export default Plugin.define({
     // sorted by agent. baseModels underlies BOTH branches because the transform
     // only overrides the agents present in captured - every other agent keeps
     // its base-config model - so the base map is the floor for the full
-    // picture. With captured entries (the transform-applied state, including
-    // after an in-session switch in a formerly launch-suppressed instance) the
-    // captured entries win on top of baseModels. While captured is empty (the
-    // launch-suppressed initial state, where no transform ran because the base
-    // config already carries the overlay) the RAW overlay entries are overlaid
-    // on baseModels in file order - the same precedence the config deep-merge
-    // used at launch; an unreadable overlay yields baseModels alone. Never
-    // throws; returns whatever was computable (empty array as last resort).
+    // picture. When captured holds entries that belong to the CURRENTLY
+    // resolved name (capturedProfile === activeName) the transform-applied
+    // pins win on top of baseModels. Otherwise the raw overlay entries of the
+    // active name are overlaid on baseModels in file order - the same
+    // precedence the config deep-merge used at launch. That covers the
+    // launch-suppressed initial state (no transform ran because the base
+    // config already carries the overlay) AND an external switch, which moves
+    // activeName without touching captured: display resolves the new name from
+    // its overlay while the applied map stays intact for a later local switch.
+    // An unreadable overlay yields baseModels alone. Never throws; returns
+    // whatever was computable (empty array as last resort).
     function currentAgentModels(): ProfileAgentModelEntry[] {
       try {
         const map = new Map<string, string>();
         for (const [agent, ref] of baseModels) map.set(agent, ref);
-        if (captured.size > 0) {
+        if (captured.size > 0 && capturedProfile === activeName) {
           for (const [agent, ref] of captured) map.set(agent, ref);
         } else {
-          // No transform owns this instance's view (setup-time launch
-          // suppression, or an external switch cleared the previous profile's
-          // pins): read the active name's overlay so the sidebar reports the
-          // externally selected profile's model rows.
+          // No transform-applied map for the currently resolved name (the
+          // launch-suppressed initial state, or an external switch whose
+          // applied map still belongs to the previous profile): read the
+          // active name's overlay so the sidebar reports that profile's model
+          // rows.
           try {
             const parsed = readProfileFile(
               join(profilesDir, activeName, "opencode.jsonc")
@@ -1278,6 +1289,9 @@ export default Plugin.define({
       //    provider event fired.
       const previous = captured;
       captured = targetMap(name, resolved.map);
+      // Ownership marker for the applied map: currentAgentModels() replays
+      // `captured` for display only while it belongs to the active name.
+      capturedProfile = name;
       if (opts.migrate) {
         if (previous.size > 0 && !mapsEqual(previous, captured)) {
           const next = captured;

@@ -1,6 +1,6 @@
 # Review Task Template
 
-Copy this into a `subagent` delegation for reviewer. Every section is required: fill it, or write "none" with a reason. Delete the guidance italic lines before sending.
+Copy this into a `delegate` call for reviewer. Every section is required: fill it, or write "none" with a reason. Delete the guidance italic lines before sending.
 
 ## Objective
 

@@ -1,6 +1,6 @@
 # Sparring Task Template
 
-Copy this into a `subagent` delegation for a red-team pass. Every section is required: fill it, or
+Copy this into a `delegate` call for a red-team pass. Every section is required: fill it, or
 write "none" with a reason. Delete the guidance italic lines before sending.
 
 ## Objective

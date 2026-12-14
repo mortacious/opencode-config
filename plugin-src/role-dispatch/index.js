@@ -48,6 +48,18 @@ export default Plugin.define({
     const options = normalizeOptions(ctx && ctx.options);
     let warnedMissing = false;
 
+    // The "profile" option is honored here but is invisible to the profile
+    // switcher/sidebar and the bootstrap, which resolve without it. Warn once
+    // so a divergence from OC_PROFILE is not silent.
+    if (options.profile) {
+      console.warn(
+        '[role-dispatch] WARNING: the "profile" plugin option is set; it ' +
+          "outranks OC_PROFILE for role-dispatch only, while the profile " +
+          "switcher/sidebar and bootstrap resolve without it. Prefer " +
+          "OC_PROFILE or the /roles picker.",
+      );
+    }
+
     let registration = null;
     try {
       registration = await ctx.tool.transform((editor) => {

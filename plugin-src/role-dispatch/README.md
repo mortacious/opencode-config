@@ -106,9 +106,11 @@ permissions:
     effect: allow
 ```
 
-The native `subagent` permission still gates the actual spawn, so a delegate
-allow does not bypass a subagent deny. Agents without the `delegate` permission
-do not see or call the tool.
+The `delegate` permission is this tool's gate. On hosts whose native delegation
+tool exposes no permission field (including the installed host), the wrapper's
+internal native execute is not re-checked against `subagent`, so never grant
+`delegate` to an agent whose `subagent` action is denied. Agents without the
+`delegate` permission do not see or call the tool.
 
 ## `/roles`
 
@@ -118,6 +120,25 @@ do not see or call the tool.
 
 The TUI command name defaults to `roles`; set `command` in the TUI plugin
 options to change it. Avoid colliding with another plugin's slash command.
+
+### `/roles` versus `/profile`
+
+- `/roles` sets only the default agent's model and migrates the invoked
+  directory's sessions. The invoking session is included when it lives in that
+  directory; the TUI passes no separate session id. `/profile`
+  (profile-switcher) applies the full overlay, including `title` and
+  `compaction`. After an external `/roles` switch the sidebar shows the
+  resolved profile, but non-default agent pins are not re-applied until a local
+  apply.
+- A switch writes both the invoking directory's record and the global
+  fallback, so directories without their own record follow the latest
+  selection.
+
+### The `profile` plugin option
+
+The `profile` plugin option, when set, outranks `OC_PROFILE` for this plugin
+only. Other consumers (profile switcher/sidebar, bootstrap) do not see plugin
+options and can disagree; prefer `OC_PROFILE` or the picker.
 
 ## Limitations
 
@@ -132,6 +153,9 @@ options to change it. Avoid colliding with another plugin's slash command.
 - The TUI half needs a live check in the target host. The parser and
   formatters are unit-tested; picker, slash registration, and toasts are
   host-provided surfaces.
+- A profile that has only `profile.json` (no `opencode.jsonc` overlay) is
+  dispatchable via `/roles` but is not listed by the profile-switcher sidebar
+  until the generic cut-over.
 
 ## Publishing
 

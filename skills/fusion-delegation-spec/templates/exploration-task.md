@@ -1,6 +1,6 @@
 # Exploration Task Template
 
-Copy this into a `subagent` delegation to analyst for codebase exploration. Every section is required: fill it, or write "none" with a reason. Delete the guidance italic lines before sending.
+Copy this into a `delegate` call to analyst for codebase exploration. Every section is required: fill it, or write "none" with a reason. Delete the guidance italic lines before sending.
 
 ## Objective
 

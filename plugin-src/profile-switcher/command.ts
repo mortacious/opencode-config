@@ -10,6 +10,7 @@
 
 import { isSafeProfileName } from "../shared/active-profile.js";
 
+import type { LifecycleResult } from "./lifecycle.js";
 import type {
   ProfileCurrentResult,
   ProfileListResult,
@@ -52,6 +53,18 @@ export interface ProfileCommandDeps {
     // immediately instead of waiting for the tracked migration.
     sessionID?: string
   ) => Promise<ProfileSwitchOutcome>;
+  // Create/update/remove a profile WITHOUT switching: the lifecycle operation
+  // touches the profile directory only, never .active-profile, so the active
+  // profile never changes. Optional because the TUI's local list/current
+  // fallback constructs these deps and only runs on the home screen with no
+  // session route, where no server-side write context exists; the server
+  // command always supplies it.
+  lifecycle?: (
+    parsed:
+      | { action: "new"; name: string; base?: string; spec: ParsedProfileSpec }
+      | { action: "edit"; name: string; spec: ParsedProfileSpec }
+      | { action: "rm"; name: string; force: boolean }
+  ) => Promise<LifecycleResult>;
 }
 
 export type ProfileSwitchOutcome =
@@ -64,7 +77,9 @@ export type ProfileSwitchOutcome =
     };
 
 export const PROFILE_COMMAND_USAGE =
-  "profile: usage - /profile list | current | set <name>";
+  "profile: usage - /profile list | current | set <name> | new <name> " +
+  "[--base <profile>] (<json> | --spec <path>) | edit <name> " +
+  "(<json> | --spec <path>) | rm <name> --yes [--force]";
 
 // Split one whitespace-delimited token off the front of the text. `rest` keeps
 // the remainder verbatim apart from surrounding whitespace, which matters for
@@ -255,6 +270,49 @@ export function parseProfileCommand(
   return undefined;
 }
 
+// Collapse every whitespace run so a lifecycle message (or a value built from
+// one) renders as exactly one line.
+function oneLine(text: string): string {
+  return text.replace(/\s+/g, " ").trim();
+}
+
+// One reply line for a lifecycle result: a create/update success lists the
+// role count, the default role, and the file count (plus the delta line count
+// when the operation reports a delta); a remove success lists the file count
+// and any leftover references; a failure is `profile: <code>: <message>`.
+function lifecycleReply(result: LifecycleResult): string {
+  if (!result.ok) {
+    return oneLine("profile: " + result.code + ": " + result.message);
+  }
+  // Removal has no roles or default role: only the deleted files and, when
+  // the lifecycle result reports them, the stale references it left behind.
+  if (result.action === "remove") {
+    const fields = ["files=" + result.files.length];
+    if (result.references !== undefined) {
+      fields.push("references=" + result.references.length);
+    }
+    return oneLine(
+      "profile: removed " + result.name + ": " + fields.join("; ")
+    );
+  }
+  const fields = [
+    "roles=" + result.roles.length,
+    "default=" + (result.defaultRole ?? "none"),
+    "files=" + result.files.length,
+  ];
+  if (result.delta !== undefined) {
+    fields.push("delta=" + result.delta.length);
+  }
+  return oneLine(
+    "profile: " +
+      result.action +
+      " " +
+      result.name +
+      ": " +
+      fields.join("; ")
+  );
+}
+
 export async function runProfileCommand(
   text: string,
   deps: ProfileCommandDeps,
@@ -284,21 +342,18 @@ export async function runProfileCommand(
       roles
     );
   }
-  if (parsed.action === "new") {
-    const base = parsed.base === undefined ? "" : " base=" + parsed.base;
-    return "profile: new " + parsed.name + base + "; lifecycle wiring pending";
-  }
-  if (parsed.action === "edit") {
-    return "profile: edit " + parsed.name + "; lifecycle wiring pending";
-  }
-  if (parsed.action === "rm") {
-    return (
-      "profile: rm " +
-      parsed.name +
-      "; force=" +
-      (parsed.force ? "on" : "off") +
-      "; lifecycle wiring pending"
-    );
+  if (
+    parsed.action === "new" ||
+    parsed.action === "edit" ||
+    parsed.action === "rm"
+  ) {
+    const lifecycle = deps.lifecycle;
+    if (lifecycle === undefined) {
+      // No writable server context: the only caller without the dep is the
+      // TUI's home-screen fallback, which has no session to route a write to.
+      return "profile: write_failed: profile writes need an open session";
+    }
+    return lifecycleReply(await lifecycle(parsed));
   }
   const outcome = await deps.switchProfile(parsed.name, sessionID);
   if (!outcome.ok) return "profile: " + outcome.message;

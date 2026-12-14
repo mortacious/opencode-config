@@ -11,7 +11,7 @@ import {
 } from "../command.ts";
 
 function makeDeps(overrides = {}) {
-  const calls = { list: 0, current: 0, switches: [] };
+  const calls = { list: 0, current: 0, switches: [], writes: [] };
   const deps = {
     list: async () => {
       calls.list += 1;
@@ -50,6 +50,37 @@ function makeDeps(overrides = {}) {
           ],
           warnings: ["one warning"],
         },
+      };
+    },
+    // Fake lifecycle: records the parsed command and answers with a
+    // representative success for the action. Per-test overrides replace it.
+    lifecycle: async (parsed) => {
+      calls.writes.push(parsed);
+      if (parsed.action === "rm") {
+        return {
+          ok: true,
+          action: "remove",
+          name: parsed.name,
+          files: ["/profiles/demo/roles.json"],
+          notes: [],
+          roles: [],
+        };
+      }
+      return {
+        ok: true,
+        action: parsed.action === "new" ? "create" : "update",
+        name: parsed.name,
+        files: [
+          "/profiles/demo/roles.json",
+          "/profiles/demo/opencode.jsonc",
+          "/profiles/demo/profile.json",
+        ],
+        notes: [],
+        roles: ["high", "low"],
+        defaultRole: "high",
+        ...(parsed.action === "edit"
+          ? { delta: ['role + "high" model'] }
+          : {}),
       };
     },
     ...overrides,
@@ -336,31 +367,113 @@ test("rm parse failures are one-line error commands", () => {
   );
 });
 
-test("new, edit, and rm reply on one line without side effects", async () => {
+test("new, edit, and rm run the lifecycle dep and reply on one line", async () => {
   const { calls, deps } = makeDeps();
   assert.equal(
     await runProfileCommand('/profile new demo --base alpha {"roles":{}}', deps),
-    "profile: new demo base=alpha; lifecycle wiring pending"
+    "profile: create demo: roles=2; default=high; files=3"
   );
   assert.equal(
     await runProfileCommand('/profile edit demo {"roles":{}}', deps),
-    "profile: edit demo; lifecycle wiring pending"
+    "profile: update demo: roles=2; default=high; files=3; delta=1"
   );
   assert.equal(
     await runProfileCommand("/profile rm demo --yes --force", deps),
-    "profile: rm demo; force=on; lifecycle wiring pending"
+    "profile: removed demo: files=1"
   );
   assert.equal(
     await runProfileCommand("/profile rm demo --yes", deps),
-    "profile: rm demo; force=off; lifecycle wiring pending"
+    "profile: removed demo: files=1"
   );
   assert.equal(
     await runProfileCommand("/profile new demo --spec specs/demo.json", deps),
-    "profile: new demo; lifecycle wiring pending"
+    "profile: create demo: roles=2; default=high; files=3"
   );
+  // The parsed command reaches the dep verbatim, and no read/switch path runs.
+  assert.deepEqual(calls.writes, [
+    {
+      action: "new",
+      name: "demo",
+      base: "alpha",
+      spec: { source: "inline", value: { roles: {} } },
+    },
+    {
+      action: "edit",
+      name: "demo",
+      spec: { source: "inline", value: { roles: {} } },
+    },
+    { action: "rm", name: "demo", force: true },
+    { action: "rm", name: "demo", force: false },
+    {
+      action: "new",
+      name: "demo",
+      spec: { source: "path", path: "specs/demo.json" },
+    },
+  ]);
   assert.equal(calls.list, 0);
   assert.equal(calls.current, 0);
   assert.deepEqual(calls.switches, []);
+});
+
+const LIFECYCLE_ERROR_CODES = [
+  "invalid_spec",
+  "invalid_name",
+  "unsafe_name",
+  "exists",
+  "unknown_profile",
+  "unknown_base",
+  "protected",
+  "not_confirmed",
+  "last_profile",
+  "referenced",
+  "write_failed",
+  "rollback_failed",
+];
+
+test("every lifecycle error class replies as profile: <code>: <message>", async () => {
+  for (const code of LIFECYCLE_ERROR_CODES) {
+    const { deps } = makeDeps({
+      lifecycle: async () => ({
+        ok: false,
+        code,
+        message: "failure for " + code,
+      }),
+    });
+    assert.equal(
+      await runProfileCommand('/profile new demo {"roles":{}}', deps),
+      "profile: " + code + ": failure for " + code
+    );
+  }
+});
+
+test("a multi-line lifecycle message collapses into one line", async () => {
+  const { deps } = makeDeps({
+    lifecycle: async () => ({
+      ok: false,
+      code: "write_failed",
+      message: "could not write\n  profile demo: disk\tfull",
+    }),
+  });
+  const reply = await runProfileCommand('/profile edit demo {"roles":{}}', deps);
+  assert.equal(
+    reply,
+    "profile: write_failed: could not write profile demo: disk full"
+  );
+  assert.equal(reply.includes("\n"), false);
+});
+
+test("a write with no lifecycle dep replies without throwing", async () => {
+  for (const text of [
+    '/profile new demo {"roles":{}}',
+    '/profile edit demo {"roles":{}}',
+    "/profile rm demo --yes",
+  ]) {
+    const { deps } = makeDeps({ lifecycle: undefined });
+    assert.equal(
+      await runProfileCommand(text, deps),
+      "profile: write_failed: profile writes need an open session"
+    );
+  }
 });
 
 test("every malformed lifecycle line returns a one-line profile: reply", async () => {
@@ -382,4 +495,5 @@ test("every malformed lifecycle line returns a one-line profile: reply", async (
   assert.equal(calls.list, 0);
   assert.equal(calls.current, 0);
   assert.deepEqual(calls.switches, []);
+  assert.deepEqual(calls.writes, []);
 });

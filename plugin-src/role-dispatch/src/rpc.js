@@ -96,7 +96,10 @@ export const ROLES_RPC = Rpc.define({
     use: {
       input: {
         type: "object",
-        properties: { name: { type: "string", minLength: 1 } },
+        properties: {
+          name: { type: "string", minLength: 1 },
+          directory: { type: "string" },
+        },
         required: ["name"],
         additionalProperties: false,
       },
@@ -165,11 +168,15 @@ function buildHandlers(ctx, options) {
     },
     use: async (input, context) => {
       try {
+        const requested =
+          input && typeof input.directory === "string" && input.directory.trim() !== ""
+            ? input.directory.trim()
+            : locationOf(ctx);
         return await switchProfile({
           ctx,
           options: opts,
           name: input && typeof input.name === "string" ? input.name : "",
-          locationDir: locationOf(ctx),
+          locationDir: requested,
           env: process.env,
         });
       } catch (error) {

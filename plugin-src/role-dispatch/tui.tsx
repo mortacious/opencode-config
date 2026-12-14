@@ -70,7 +70,7 @@ interface RolesRpc {
     options?: RpcCallOptions,
   ) => Promise<RolesCurrent>;
   use: (
-    input: { name: string },
+    input: { name: string; directory?: string },
     options?: RpcCallOptions,
   ) => Promise<RolesUseReport>;
 }
@@ -162,7 +162,14 @@ export default Plugin.define({
 
     async function switchTo(name: string): Promise<void> {
       try {
-        const report = await rpc.use({ name }, rpcOptions());
+        // Send this window's directory explicitly: the server falls back to
+        // its own ctx.location, which can differ from the shell that ran the
+        // command, and the location record must land on THIS workspace.
+        const directory = context.location?.directory;
+        const report = await rpc.use(
+          typeof directory === "string" ? { name, directory } : { name },
+          rpcOptions(),
+        );
         await refreshAgentCache();
         let message = "Role profile: " + report.profileName;
         if (report.agentUpdated) {

@@ -21,8 +21,17 @@ import {
 
 const TMP_BASE = existsSync("/tmp/opencode") ? "/tmp/opencode" : os.tmpdir();
 
+// Keep the switch's one-line journal out of the test output; the write test
+// below asserts the info line.
+const logLines = { info: [], warn: [] };
+const realConsole = { info: console.info, warn: console.warn };
+console.info = (message) => logLines.info.push(String(message));
+console.warn = (message) => logLines.warn.push(String(message));
+
 const roots = [];
 after(() => {
+  console.info = realConsole.info;
+  console.warn = realConsole.warn;
   for (const root of roots) {
     try {
       rmSync(root, { recursive: true, force: true });
@@ -207,6 +216,43 @@ test("writes the location and global active records", async () => {
   assert.deepEqual(state.locations, [
     { directory: canonicalDirectory(workDir), name: "team" },
   ]);
+  assert.equal(
+    logLines.info.at(-1),
+    "[role-dispatch] switched team location=" +
+      workDir +
+      " state=" +
+      path.join(root, ".active-profile"),
+  );
+});
+
+test("an explicit locationDir wins over ctx.location", async () => {
+  const { root, profilesDir, workDir } = tempProfiles((dir) =>
+    putProfile(dir, "team", teamProfile()),
+  );
+  const otherDir = path.join(root, "other");
+  mkdirSync(otherDir, { recursive: true });
+  const harness = makeHarness({ profilesDir, locationDir: workDir });
+
+  const report = await switchProfile({
+    ctx: harness.ctx,
+    options: { profilesDir },
+    name: "team",
+    locationDir: otherDir,
+    env: {},
+  });
+
+  assert.equal(report.name, "team");
+  assert.deepEqual(harness.calls.listInput, { directory: otherDir });
+
+  const state = parseActiveProfile(root);
+  assert.equal(state.global, "team");
+  assert.deepEqual(state.locations, [
+    { directory: canonicalDirectory(otherDir), name: "team" },
+  ]);
+  assert.match(
+    logLines.info.at(-1),
+    new RegExp("^\\[role-dispatch\\] switched team location="),
+  );
 });
 
 test("sets the default agent model to the defaultRole model", async () => {

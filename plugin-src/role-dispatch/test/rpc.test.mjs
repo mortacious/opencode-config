@@ -8,13 +8,18 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import os from "node:os";
 import path from "node:path";
 
-import { parseActiveProfile } from "../src/active-profile.js";
+import { canonicalDirectory, parseActiveProfile } from "../src/active-profile.js";
 import { ROLES_RPC, registerRoleRpc } from "../src/rpc.js";
 
 const TMP_BASE = existsSync("/tmp/opencode") ? "/tmp/opencode" : os.tmpdir();
 
+// A successful switch logs one info line; keep the test transcript quiet.
+const realConsoleInfo = console.info;
+console.info = () => {};
+
 const roots = [];
 after(() => {
+  console.info = realConsoleInfo;
   for (const root of roots) {
     try {
       rmSync(root, { recursive: true, force: true });
@@ -188,6 +193,32 @@ test("use switches the profile and returns the report", async () => {
 
   const state = parseActiveProfile(root);
   assert.equal(state.global, "team");
+  assert.deepEqual(state.locations, [
+    { directory: canonicalDirectory(workDir), name: "team" },
+  ]);
+});
+
+test("use writes the location record for an explicit directory", async () => {
+  const { root, profilesDir, workDir } = tempProfiles((dir) =>
+    putProfile(dir, "team", teamProfile()),
+  );
+  const otherDir = path.join(root, "other");
+  mkdirSync(otherDir, { recursive: true });
+  const { ctx, captured } = makeCtx({ profilesDir, locationDir: workDir });
+  await registerRoleRpc(ctx, { profilesDir });
+
+  const report = await captured.handlers.use(
+    { name: "team", directory: otherDir },
+    rpcContext(),
+  );
+  assert.equal(report.name, "team");
+  assert.equal(report.migrated, 0);
+
+  const state = parseActiveProfile(root);
+  assert.equal(state.global, "team");
+  assert.deepEqual(state.locations, [
+    { directory: canonicalDirectory(otherDir), name: "team" },
+  ]);
 });
 
 test("unknown profile surfaces as an RPC error without throwing", async () => {

@@ -10,6 +10,7 @@ import {
   backgroundClickTarget,
   backgroundSegments,
   formatBackgroundLine,
+  formatModelLabel,
   formatModelTail,
   MAX_BACKGROUND_LENGTH,
 } from "../footer.ts";
@@ -168,4 +169,73 @@ test("footer: click target is the single subagent job's child only", () => {
     null
   );
   assert.equal(backgroundClickTarget(undefined), null);
+});
+
+test("model label: full id#variant fits unchanged", () => {
+  assert.equal(
+    formatModelLabel({ id: "deepseek-v4.1", variant: "high" }, 24),
+    "deepseek-v4.1#high"
+  );
+  assert.equal(formatModelLabel({ id: "max" }, 80), "max");
+  assert.equal(formatModelLabel({ id: "max" }, 3), "max");
+});
+
+test("model label: a tight width truncates the id and keeps #variant", () => {
+  const label = formatModelLabel({ id: "deepseek-v4.1", variant: "high" }, 16);
+  assert.equal(label.length, 16);
+  assert.equal(label, "deepseek...#high");
+  assert.ok(label.endsWith("...#high"));
+  const narrower = formatModelLabel(
+    { id: "claude-sonnet-4", variant: "max" },
+    10
+  );
+  assert.equal(narrower.length, 10);
+  assert.ok(narrower.endsWith("...#max"));
+});
+
+test("model label: absent or default variant is dropped", () => {
+  assert.equal(
+    formatModelLabel({ id: "claude-sonnet-4" }, 80),
+    "claude-sonnet-4"
+  );
+  assert.equal(
+    formatModelLabel({ id: "claude-sonnet-4", variant: "default" }, 80),
+    "claude-sonnet-4"
+  );
+  assert.equal(
+    formatModelLabel({ id: "claude-sonnet-4", variant: "" }, 80),
+    "claude-sonnet-4"
+  );
+});
+
+test("model label: no id renders empty", () => {
+  assert.equal(formatModelLabel(undefined, 40), "");
+  assert.equal(formatModelLabel({ id: "" }, 40), "");
+  assert.equal(formatModelLabel({}, 40), "");
+  assert.equal(formatModelLabel({ variant: "high" }, 40), "");
+});
+
+test("model label: very narrow and non-finite widths clamp safely", () => {
+  for (const width of [0, -5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    const label = formatModelLabel(
+      { id: "deepseek-v4.1", variant: "high" },
+      width
+    );
+    assert.equal(typeof label, "string");
+    assert.ok(label.length <= 1);
+  }
+  // The suffix alone is truncated only when even it cannot fit.
+  assert.equal(
+    formatModelLabel({ id: "deepseek-v4.1", variant: "high" }, 5),
+    "#high"
+  );
+  // With no suffix the id itself truncates to the width.
+  assert.equal(formatModelLabel({ id: "deepseek-v4.1" }, 8), "deeps...");
+});
+
+test("model label: the provider is not shown", () => {
+  const label = formatModelLabel({ id: "deepseek-v4.1", variant: "high" }, 80);
+  assert.equal(label, "deepseek-v4.1#high");
+  assert.ok(!label.includes("/"));
+  assert.ok(!label.includes("provider"));
 });

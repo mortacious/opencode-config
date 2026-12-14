@@ -41,6 +41,12 @@ const DELEGATE_INPUT_SCHEMA = {
   additionalProperties: true,
 };
 
+// The wrapper forwards the native structured result unchanged, so it accepts
+// any structured output. The host requires a declared schema whenever a tool
+// result carries `output`; this fallback satisfies that contract for hosts
+// whose native delegation tool exposes no output schema.
+const DELEGATE_OUTPUT_SCHEMA = {};
+
 function toolError(message) {
   return new ToolError({ message, metadata: { roleDispatch: message } });
 }
@@ -149,6 +155,8 @@ export function createDelegateTool({ ctx, options, native }) {
       "unchanged.",
     options: toolOptions,
     input: DELEGATE_INPUT_SCHEMA,
+    output:
+      native && native.output !== undefined ? native.output : DELEGATE_OUTPUT_SCHEMA,
     execute: async (input, context) => {
       if (!native || typeof native.execute !== "function") {
         throw toolError(

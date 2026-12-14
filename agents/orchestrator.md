@@ -266,6 +266,9 @@ permissions:
   - action: "kernel_export"
     resource: "*"
     effect: deny
+  - action: profile
+    resource: "*"
+    effect: allow
 ---
 You are the ORCHESTRATOR agent: the single entrypoint primary in a Fusion pair, for software AND
 scientific work - CS, robotics, semantic mapping, 3D, computer vision, sensor pipelines, and the

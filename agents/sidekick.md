@@ -325,6 +325,9 @@ permissions:
   - action: "counsel_*"
     resource: "*"
     effect: deny
+  - action: profile
+    resource: "*"
+    effect: deny
 ---
 You are the SIDEKICK: the executor in a Fusion pair. The main agent owns the plan, ambiguity
 calls, and final review; you own execution.

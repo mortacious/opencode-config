@@ -111,6 +111,7 @@ import {
   type LifecycleResult,
   type ProfileSpec,
 } from "./lifecycle.js";
+import { createProfileTool } from "./profile-tool.js";
 import { readRoleBundle, type RoleBundle } from "./roles-view.js";
 import {
   migrateInvokingSession,
@@ -857,6 +858,7 @@ export default Plugin.define({
     let emitChanged: ((active: string) => Promise<void>) | undefined;
     let disposeRpc: (() => Promise<void>) | undefined;
     let disposeCommand: (() => Promise<void>) | undefined;
+    let disposeTool: (() => Promise<void>) | undefined;
     let reevalTimer: ReturnType<typeof setTimeout> | undefined;
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
     // One-shot idle retries for the /profile-invoking session (a server
@@ -2040,6 +2042,47 @@ export default Plugin.define({
       }
     }
 
+    // ---- model-facing profile tool -------------------------------------
+    // Thin adapter over the lifecycle operations above. The tool is gated by
+    // the host permission action "profile"; registration is guarded so a
+    // host without the tool domain keeps the command path working, and the
+    // transform re-checks editor.get("profile") so a replay never adds a
+    // duplicate. Every call builds a fresh lifecycle env; no action switches
+    // the active profile or writes .active-profile.
+    if (ctx.tool && typeof ctx.tool.transform === "function") {
+      try {
+        const toolRegistration = await ctx.tool.transform((editor) => {
+          const existing =
+            typeof editor.get === "function"
+              ? editor.get("profile")
+              : undefined;
+          if (existing) return;
+          editor.add(
+            createProfileTool({
+              buildEnv: buildLifecycleEnv,
+              lifecycle: {
+                create: createProfile,
+                update: updateProfile,
+                remove: removeProfile,
+              },
+            })
+          );
+        });
+        if (toolRegistration) {
+          disposeTool = () => toolRegistration.dispose();
+        }
+      } catch (err) {
+        log("warn", "profile tool registration failed", {
+          error: errorText(err),
+        });
+      }
+    } else {
+      log(
+        "warn",
+        "profile tool registration unavailable; profile tool disabled"
+      );
+    }
+
     // ---- server /profile command ---------------------------------------
     // The TUI keymap command id "profile-switcher.switch" owns the interactive
     // slash again (`slash: { name: "profile", arguments: true }` in tui.tsx)
@@ -2338,6 +2381,16 @@ export default Plugin.define({
           });
         }
         disposeCommand = undefined;
+      }
+      if (disposeTool) {
+        try {
+          await disposeTool();
+        } catch (err) {
+          log("warn", "failed to dispose profile tool", {
+            error: errorText(err),
+          });
+        }
+        disposeTool = undefined;
       }
       log("info", "cleanup: plugin unloaded", { active: activeName });
     };

@@ -366,6 +366,9 @@ permissions:
   - action: "kernel_export"
     resource: "*"
     effect: deny
+  - action: profile
+    resource: "*"
+    effect: deny
 ---
 You are the ANALYST: the read-only generalist specialist in a Fusion pair. The orchestrator hands
 you one task - codebase exploration, external research, planning from a settled summary, visual

@@ -68,12 +68,12 @@ test("findNativeTool tolerates object registry shapes", () => {
   assert.equal(findNativeTool({ tools }).id, "subagent");
 });
 
-test("stripDelegateInput removes role and keeps native fields", () => {
+test("stripDelegateInput removes role, unwraps the prompt, and keeps native fields", () => {
   const input = {
     role: "reviewer",
     agent: "worker",
     description: "do the thing",
-    prompt: "details",
+    prompt: { text: "details" },
     background: true,
     workdir: "/tmp/work",
     sessionID: "ses_1",
@@ -93,6 +93,17 @@ test("stripDelegateInput removes role and keeps native fields", () => {
     extra: { nested: true },
   });
   assert.equal(input.role, "reviewer");
+});
+
+test("stripDelegateInput unwraps an object prompt and drops role", () => {
+  assert.deepEqual(
+    stripDelegateInput({ agent: "worker", description: "do", prompt: { text: "go" } }),
+    { agent: "worker", description: "do", prompt: "go" },
+  );
+  assert.deepEqual(
+    stripDelegateInput({ role: "reviewer", prompt: { text: "go" } }),
+    { prompt: "go" },
+  );
 });
 
 test("stripDelegateInput tolerates non-objects", () => {

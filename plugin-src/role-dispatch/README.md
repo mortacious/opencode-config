@@ -8,8 +8,14 @@ contains no provider or model ids.
 
 - **`delegate` tool**: resolves the active profile, selects a role, injects
   that role's model, and forwards to the host's native delegation tool. The
-  native arguments (`agent`, `description`, `prompt`, `background`, `workdir`,
-  `sessionID`, ...) pass through unchanged.
+  wrapper's `prompt` object `{ text }` is unwrapped to the native prompt string
+  before forwarding; the other native arguments (`agent`, `description`,
+  `background`, `workdir`, `sessionID`, ...) pass through unchanged. The object
+  shape keeps the call row compact:
+
+  ```json
+  { "agent": "build", "description": "do it", "prompt": { "text": "..." } }
+  ```
 - **Per-request role table**: appends a compact, model-free role table (default
   role first, optional escalation ladder) to each model request through the
   session context hook. It is capped at 1200 bytes.

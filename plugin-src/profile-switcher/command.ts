@@ -8,18 +8,39 @@
 //
 // All files ASCII only.
 
+import { isSafeProfileName } from "../shared/active-profile.js";
+
 import type {
   ProfileCurrentResult,
   ProfileListResult,
   ProfileSetResult,
 } from "./rpc.js";
 
-export type ProfileCommandAction = "list" | "current" | "set";
+export type ProfileCommandAction =
+  | "list"
+  | "current"
+  | "set"
+  | "new"
+  | "edit"
+  | "rm";
+
+// A lifecycle spec arrives either inline (the rest of the command line is the
+// JSON object) or as a path handed to --spec that the lifecycle step reads.
+// Parsing rejects a line that supplies both or neither.
+export type ParsedProfileSpec =
+  | { source: "inline"; value: Record<string, unknown> }
+  | { source: "path"; path: string };
 
 export type ParsedProfileCommand =
   | { action: "list" }
   | { action: "current" }
-  | { action: "set"; name: string };
+  | { action: "set"; name: string }
+  | { action: "new"; name: string; base?: string; spec: ParsedProfileSpec }
+  | { action: "edit"; name: string; spec: ParsedProfileSpec }
+  | { action: "rm"; name: string; force: boolean }
+  // A malformed new/edit/rm line. Carried through the union so the reply is a
+  // one-line `profile:` message instead of a throw.
+  | { action: "error"; message: string };
 
 export interface ProfileCommandDeps {
   list: () => Promise<ProfileListResult>;
@@ -45,6 +66,168 @@ export type ProfileSwitchOutcome =
 export const PROFILE_COMMAND_USAGE =
   "profile: usage - /profile list | current | set <name>";
 
+// Split one whitespace-delimited token off the front of the text. `rest` keeps
+// the remainder verbatim apart from surrounding whitespace, which matters for
+// inline JSON because spaces inside it are part of the object.
+function splitFirstToken(text: string): { head: string; rest: string } {
+  const match = /^(\S+)(?:\s+([\s\S]*))?$/.exec(text);
+  if (match === null) return { head: "", rest: "" };
+  return { head: match[1], rest: (match[2] ?? "").trim() };
+}
+
+function commandError(message: string): ParsedProfileCommand {
+  return { action: "error", message };
+}
+
+// JSON.parse messages are usually one line already; collapse any whitespace so
+// the reply stays a single line regardless of the runtime's wording.
+function oneLineError(err: unknown): string {
+  const text = err instanceof Error ? err.message : String(err);
+  return text.replace(/\s+/g, " ").trim();
+}
+
+function isJsonObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function writeCommand(
+  action: "new" | "edit",
+  name: string,
+  base: string | undefined,
+  spec: ParsedProfileSpec
+): ParsedProfileCommand {
+  if (action === "new" && base !== undefined) {
+    return { action: "new", name, base, spec };
+  }
+  return action === "new"
+    ? { action: "new", name, spec }
+    : { action: "edit", name, spec };
+}
+
+// Parse `new <name> [--base <profile>] (<json-object> | --spec <path>)` and
+// `edit <name> (<json-object> | --spec <path>)`. Flags are read only before
+// the spec; the first token that is not a known flag starts the inline JSON
+// and the whole remainder of the line is that JSON.
+function parseWriteCommand(
+  action: "new" | "edit",
+  text: string
+): ParsedProfileCommand {
+  if (!text) return commandError(action + " requires a profile name");
+  const nameSplit = splitFirstToken(text);
+  if (nameSplit.head.startsWith("-")) {
+    return commandError(action + " requires a profile name before any flags");
+  }
+  if (!isSafeProfileName(nameSplit.head)) {
+    return commandError(
+      "invalid profile name: " + JSON.stringify(nameSplit.head)
+    );
+  }
+  const name = nameSplit.head;
+  let rest = nameSplit.rest;
+  let base: string | undefined;
+  let specPath: string | undefined;
+  let inlineText: string | undefined;
+  while (rest) {
+    const token = splitFirstToken(rest);
+    if (token.head === "--base") {
+      if (action !== "new") {
+        return commandError('unknown flag "--base" for ' + action);
+      }
+      if (base !== undefined) return commandError('duplicate flag "--base"');
+      if (!token.rest) return commandError('"--base" requires a profile name');
+      const next = splitFirstToken(token.rest);
+      if (next.head.startsWith("-") || !isSafeProfileName(next.head)) {
+        return commandError(
+          "invalid base profile name: " + JSON.stringify(next.head)
+        );
+      }
+      base = next.head;
+      rest = next.rest;
+      continue;
+    }
+    if (token.head === "--spec") {
+      if (specPath !== undefined) return commandError('duplicate flag "--spec"');
+      if (!token.rest) return commandError('"--spec" requires a path');
+      const next = splitFirstToken(token.rest);
+      if (next.head.startsWith("--")) {
+        return commandError('"--spec" requires a path');
+      }
+      specPath = next.head;
+      rest = next.rest;
+      continue;
+    }
+    if (token.head.startsWith("--")) {
+      return commandError(
+        'unknown flag "' + token.head + '" for ' + action
+      );
+    }
+    inlineText = rest;
+    break;
+  }
+  if (inlineText !== undefined && specPath !== undefined) {
+    return commandError("use either --spec <path> or inline JSON, not both");
+  }
+  if (inlineText === undefined && specPath === undefined) {
+    return commandError(
+      action + " requires --spec <path> or an inline JSON object"
+    );
+  }
+  if (specPath !== undefined) {
+    return writeCommand(action, name, base, { source: "path", path: specPath });
+  }
+  let value: unknown;
+  try {
+    value = JSON.parse(inlineText as string);
+  } catch (err) {
+    return commandError("invalid inline JSON: " + oneLineError(err));
+  }
+  if (!isJsonObject(value)) {
+    return commandError("inline spec must be a JSON object");
+  }
+  return writeCommand(action, name, base, { source: "inline", value });
+}
+
+// Parse `rm <name> --yes [--force]`. --force alone is refused so a destructive
+// removal always needs the explicit confirmation flag.
+function parseRemoveCommand(text: string): ParsedProfileCommand {
+  if (!text) return commandError("rm requires a profile name");
+  const nameSplit = splitFirstToken(text);
+  if (nameSplit.head.startsWith("-")) {
+    return commandError("rm requires a profile name before any flags");
+  }
+  if (!isSafeProfileName(nameSplit.head)) {
+    return commandError(
+      "invalid profile name: " + JSON.stringify(nameSplit.head)
+    );
+  }
+  const name = nameSplit.head;
+  let rest = nameSplit.rest;
+  let confirmed = false;
+  let force = false;
+  while (rest) {
+    const token = splitFirstToken(rest);
+    if (token.head === "--yes") {
+      if (confirmed) return commandError('duplicate flag "--yes"');
+      confirmed = true;
+    } else if (token.head === "--force") {
+      if (force) return commandError('duplicate flag "--force"');
+      force = true;
+    } else if (token.head.startsWith("--")) {
+      return commandError('unknown flag "' + token.head + '" for rm');
+    } else {
+      return commandError(
+        'unexpected argument for rm: ' + JSON.stringify(token.head)
+      );
+    }
+    rest = token.rest;
+  }
+  if (!confirmed) {
+    if (force) return commandError('"--force" requires "--yes"');
+    return commandError('rm requires "--yes" to confirm');
+  }
+  return { action: "rm", name, force };
+}
+
 // Strip one leading `/profile` or `profile` token (the server may hand over
 // either the whole prompt or only its arguments). Anything else is treated as
 // arguments to `/profile`.
@@ -63,6 +246,12 @@ export function parseProfileCommand(
   if (parts[0] === "set" && parts.length === 2) {
     return { action: "set", name: parts[1] };
   }
+  if (parts[0] === "new" || parts[0] === "edit") {
+    return parseWriteCommand(parts[0], rest.slice(parts[0].length).trim());
+  }
+  if (parts[0] === "rm") {
+    return parseRemoveCommand(rest.slice(parts[0].length).trim());
+  }
   return undefined;
 }
 
@@ -73,6 +262,7 @@ export async function runProfileCommand(
 ): Promise<string> {
   const parsed = parseProfileCommand(text);
   if (!parsed) return PROFILE_COMMAND_USAGE;
+  if (parsed.action === "error") return "profile: " + parsed.message;
   if (parsed.action === "list") {
     const list = await deps.list();
     const names = list.profiles.map((entry) => entry.name).join(", ");
@@ -92,6 +282,22 @@ export async function runProfileCommand(
       agents +
       "; roles=" +
       roles
+    );
+  }
+  if (parsed.action === "new") {
+    const base = parsed.base === undefined ? "" : " base=" + parsed.base;
+    return "profile: new " + parsed.name + base + "; lifecycle wiring pending";
+  }
+  if (parsed.action === "edit") {
+    return "profile: edit " + parsed.name + "; lifecycle wiring pending";
+  }
+  if (parsed.action === "rm") {
+    return (
+      "profile: rm " +
+      parsed.name +
+      "; force=" +
+      (parsed.force ? "on" : "off") +
+      "; lifecycle wiring pending"
     );
   }
   const outcome = await deps.switchProfile(parsed.name, sessionID);

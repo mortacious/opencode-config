@@ -175,3 +175,211 @@ test("set forwards the invoking session id to the switch", async () => {
   );
   assert.deepEqual(seen, [{ name: "beta", sessionID: "ses_123" }]);
 });
+
+// ---------------------------------------------------------------------------
+// Lifecycle subcommands: new | edit | rm (parsing and reply text only).
+// ---------------------------------------------------------------------------
+
+function errorMessageOf(text) {
+  const parsed = parseProfileCommand(text);
+  assert.equal(parsed?.action, "error", "expected a parse error for: " + text);
+  assert.equal(typeof parsed.message, "string");
+  assert.ok(parsed.message.length > 0, "empty error message for: " + text);
+  assert.equal(
+    parsed.message.includes("\n"),
+    false,
+    "error message is not one line: " + text
+  );
+  return parsed.message;
+}
+
+test("new parses an inline JSON spec with an optional base", () => {
+  assert.deepEqual(
+    parseProfileCommand(
+      '/profile new demo --base alpha {"roles":{"high":{"model":"m/one"}}}'
+    ),
+    {
+      action: "new",
+      name: "demo",
+      base: "alpha",
+      spec: {
+        source: "inline",
+        value: { roles: { high: { model: "m/one" } } },
+      },
+    }
+  );
+});
+
+test("new parses a spec whose JSON spans the rest of the line", () => {
+  assert.deepEqual(
+    parseProfileCommand(
+      '/profile new demo { "roles": { "high": { "model": "m/one" } }, "agents": { "orchestrator": "high" } }'
+    ),
+    {
+      action: "new",
+      name: "demo",
+      spec: {
+        source: "inline",
+        value: {
+          roles: { high: { model: "m/one" } },
+          agents: { orchestrator: "high" },
+        },
+      },
+    }
+  );
+});
+
+test("new parses a --spec path with and without --base", () => {
+  assert.deepEqual(
+    parseProfileCommand("/profile new demo --spec specs/demo.json"),
+    {
+      action: "new",
+      name: "demo",
+      spec: { source: "path", path: "specs/demo.json" },
+    }
+  );
+  assert.deepEqual(
+    parseProfileCommand(
+      "/profile new demo --base alpha --spec specs/demo.json"
+    ),
+    {
+      action: "new",
+      name: "demo",
+      base: "alpha",
+      spec: { source: "path", path: "specs/demo.json" },
+    }
+  );
+});
+
+test("edit parses inline and --spec forms and rejects --base", () => {
+  assert.deepEqual(parseProfileCommand('/profile edit demo {"roles":{}}'), {
+    action: "edit",
+    name: "demo",
+    spec: { source: "inline", value: { roles: {} } },
+  });
+  assert.deepEqual(
+    parseProfileCommand("/profile edit demo --spec /tmp/demo.json"),
+    {
+      action: "edit",
+      name: "demo",
+      spec: { source: "path", path: "/tmp/demo.json" },
+    }
+  );
+  assert.match(
+    errorMessageOf('/profile edit demo --base alpha {"roles":{}}'),
+    /--base/
+  );
+});
+
+test("rm requires --yes and accepts --force in either order", () => {
+  assert.deepEqual(parseProfileCommand("/profile rm demo --yes"), {
+    action: "rm",
+    name: "demo",
+    force: false,
+  });
+  assert.deepEqual(parseProfileCommand("/profile rm demo --yes --force"), {
+    action: "rm",
+    name: "demo",
+    force: true,
+  });
+  assert.deepEqual(parseProfileCommand("/profile rm demo --force --yes"), {
+    action: "rm",
+    name: "demo",
+    force: true,
+  });
+});
+
+test("new/edit parse failures are one-line error commands", () => {
+  assert.match(errorMessageOf("/profile new"), /requires a profile name/);
+  assert.match(
+    errorMessageOf('/profile new ../evil {"roles":{}}'),
+    /invalid profile name/
+  );
+  assert.match(
+    errorMessageOf('/profile new a/b {"roles":{}}'),
+    /invalid profile name/
+  );
+  assert.match(errorMessageOf("/profile new demo"), /--spec <path>/);
+  assert.match(
+    errorMessageOf('/profile new demo --spec /tmp/s.json {"roles":{}}'),
+    /not both/
+  );
+  assert.match(errorMessageOf("/profile new demo --bogus {}"), /unknown flag/);
+  assert.match(errorMessageOf("/profile new demo --base"), /--base/);
+  assert.match(
+    errorMessageOf('/profile new demo --base ../evil {"roles":{}}'),
+    /invalid base profile name/
+  );
+  assert.match(errorMessageOf("/profile new demo --spec"), /--spec/);
+  assert.match(
+    errorMessageOf('/profile new demo {"roles":'),
+    /invalid inline JSON/
+  );
+  assert.match(errorMessageOf("/profile new demo [1, 2]"), /JSON object/);
+  assert.match(errorMessageOf('/profile new demo "text"'), /JSON object/);
+  assert.match(errorMessageOf("/profile edit demo"), /--spec <path>/);
+  assert.match(
+    errorMessageOf('profile edit demo {"roles":'),
+    /invalid inline JSON/
+  );
+});
+
+test("rm parse failures are one-line error commands", () => {
+  assert.match(errorMessageOf("/profile rm"), /requires a profile name/);
+  assert.match(errorMessageOf("/profile rm ../evil --yes"), /invalid profile name/);
+  assert.match(errorMessageOf("/profile rm demo"), /--yes/);
+  assert.match(errorMessageOf("/profile rm demo --force"), /--force/);
+  assert.match(errorMessageOf("/profile rm demo --yes --bogus"), /unknown flag/);
+  assert.match(
+    errorMessageOf("/profile rm demo --yes extra"),
+    /unexpected argument/
+  );
+});
+
+test("new, edit, and rm reply on one line without side effects", async () => {
+  const { calls, deps } = makeDeps();
+  assert.equal(
+    await runProfileCommand('/profile new demo --base alpha {"roles":{}}', deps),
+    "profile: new demo base=alpha; lifecycle wiring pending"
+  );
+  assert.equal(
+    await runProfileCommand('/profile edit demo {"roles":{}}', deps),
+    "profile: edit demo; lifecycle wiring pending"
+  );
+  assert.equal(
+    await runProfileCommand("/profile rm demo --yes --force", deps),
+    "profile: rm demo; force=on; lifecycle wiring pending"
+  );
+  assert.equal(
+    await runProfileCommand("/profile rm demo --yes", deps),
+    "profile: rm demo; force=off; lifecycle wiring pending"
+  );
+  assert.equal(
+    await runProfileCommand("/profile new demo --spec specs/demo.json", deps),
+    "profile: new demo; lifecycle wiring pending"
+  );
+  assert.equal(calls.list, 0);
+  assert.equal(calls.current, 0);
+  assert.deepEqual(calls.switches, []);
+});
+
+test("every malformed lifecycle line returns a one-line profile: reply", async () => {
+  const { calls, deps } = makeDeps();
+  const bad = [
+    "/profile new",
+    "/profile new demo",
+    "/profile new demo --base alpha",
+    "/profile new demo --bogus {}",
+    '/profile edit demo --base alpha {"roles":{}}',
+    "/profile rm demo",
+    "/profile rm demo --force",
+  ];
+  for (const text of bad) {
+    const reply = await runProfileCommand(text, deps);
+    assert.ok(reply.startsWith("profile: "), text + " -> " + reply);
+    assert.equal(reply.includes("\n"), false, text);
+  }
+  assert.equal(calls.list, 0);
+  assert.equal(calls.current, 0);
+  assert.deepEqual(calls.switches, []);
+});

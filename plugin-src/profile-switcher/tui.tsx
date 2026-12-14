@@ -429,10 +429,9 @@ export default Plugin.define({
     });
 
     // Subscribe to each agent event independently. The 2s poll is only a
-    // fallback for when NEITHER subscription could be established; a partial
+    // fallback for when agent.updated could not be subscribed; a partial
     // subscription must not be mixed with the poll.
     let agentUpdatedSubscribed = false;
-    let agentCreatedSubscribed = false;
     try {
       if (!context.data) throw new Error("no data bus");
       const subscribe = context.data.on.bind(context.data) as unknown as (
@@ -447,14 +446,13 @@ export default Plugin.define({
       }
       try {
         disposers.push(subscribe("agent.created", scheduleCurrentRefresh));
-        agentCreatedSubscribed = true;
       } catch (err) {
         degrade("agent.created subscription", err);
       }
     } catch (err) {
       degrade("agent change subscription", err);
     }
-    if (!agentUpdatedSubscribed && !agentCreatedSubscribed) {
+    if (!agentUpdatedSubscribed) {
       const poll = setInterval(() => {
         if (agentRefreshDisposed) return;
         void refreshCurrent().catch(() => {

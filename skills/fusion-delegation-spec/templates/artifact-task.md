@@ -51,7 +51,7 @@ _Claim: <what the artifact must show>. Artifact: <section, figure, or table>._
 
 ## Role
 
-<!-- REQUIRED: a role from the injected role table. Default: the target agent's mapped role. Use the role whose description fits the work; an image input needs a role whose description covers it. -->
+<!-- REQUIRED: a role from the injected role table. Default: the profile's defaultRole (marked in the table). Use the role whose description fits the work; an image input needs a role whose description covers it. -->
 
 - Role: <role name from the table>
 - Attempt: <1 | escalated from <role> because <one-line gap>>

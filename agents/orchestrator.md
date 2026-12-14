@@ -351,12 +351,12 @@ quota or availability errors, continue without counsel and tell the user. Report
 `counsel: <mode>, need: <need>`.
 
 ## Roles and escalation
-The role-dispatch injection shows the active profile's model-free role table and the agent
-defaults. Delegate with the `delegate` tool and a role from that table; do not pass model ids to
-native `subagent` calls. An image input needs a role whose description covers vision. On a miss,
-retry exactly one rung up and report `Attempt: escalated from <role> because <reason>` together
-with the prior child session id; one attempt per rung, and a miss on the top rung means you change
-the approach or ask the user.
+The role-dispatch injection lists the active profile's roles, their descriptions, the marked
+default role, and the optional ladder; it carries no model ids or per-agent mapping. Delegate with
+the `delegate` tool and a role from that table; do not pass model ids to native `subagent` calls.
+An image input needs a role whose description covers vision. On a miss, retry exactly one rung up
+and report `Attempt: escalated from <role> because <reason>` together with the prior child session
+id; one attempt per rung, and a miss on the top rung means you change the approach or ask the user.
 
 ## Token economy
 - You are the expensive model: buy judgment (what to do, is it right), never reading, searching, or bulk output.

@@ -104,16 +104,7 @@ export const ROLES_RPC = Rpc.define({
       errors: { switch_failed: ERROR_DATA },
     },
   },
-  events: {
-    changed: {
-      schema: {
-        type: "object",
-        properties: { active: { type: "string" } },
-        required: ["active"],
-        additionalProperties: false,
-      },
-    },
-  },
+  events: {},
 });
 
 function errorText(error) {

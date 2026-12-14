@@ -120,11 +120,10 @@ function makeCtx({ profilesDir, locationDir, sessions = [] }) {
   return { ctx, captured, agents };
 }
 
-test("ROLES_RPC declares the changed event and registration receives it", async () => {
+test("ROLES_RPC declares the events field and registration receives it", async () => {
   assert.ok(ROLES_RPC.events);
-  assert.ok(ROLES_RPC.events.changed);
-  assert.equal(ROLES_RPC.events.changed.schema.type, "object");
-  assert.equal(ROLES_RPC.events.changed.schema.properties.active.type, "string");
+  assert.equal(typeof ROLES_RPC.events, "object");
+  assert.deepEqual(ROLES_RPC.events, {});
 
   const { profilesDir, workDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
   const { ctx, captured } = makeCtx({ profilesDir, locationDir: workDir });

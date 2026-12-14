@@ -127,17 +127,18 @@ One concern per task, small enough to finish in a single focused executor sessio
 ## Roles and escalation
 
 The generated `profiles/<name>/profile.json` defines the role names, a one-line description of
-each, the `agents` default role per agent, and an `escalation` ladder (an ordered list of role
-names); role-dispatch injects the model-free table into primary context. The `agents` mapping is a
-default, not a pin. Delegate with the `delegate` tool and a role from the table; do not pass model
-ids to native `subagent` calls. On a miss, retry one rung up and report the Attempt line with the
-prior child session id. When the role differs from the target agent's mapped role, state the reason
-in the spec's Role section. Never hardcode a role name: profiles may define different or additional
-roles. Modality is stated in the role description, so an image input needs a role whose description
-covers it.
+each, a `defaultRole`, and an optional `escalation` ladder (an ordered list of role names);
+role-dispatch injects the model-free table into primary context. The table shows the roles, their
+descriptions, the marked default role, and the ladder; it carries no model ids and no per-agent
+mapping. Delegate with the `delegate` tool and a role from the table; do not pass model ids to
+native `subagent` calls. On a miss, retry one rung up and report the Attempt line with the prior
+child session id. When the role differs from the profile's `defaultRole`, state the reason in the
+spec's Role section. Never hardcode a role name: profiles may define different or additional roles.
+Modality is stated in the role description, so an image input needs a role whose description covers
+it.
 
-- **Start low when it is cheap.** Mechanical work starts at `smol`; normal work at the target
-  agent's default role. Starting at `slow` needs a one-line reason in the spec.
+- **Start low when it is cheap.** Mechanical work starts at `smol`; normal work at the profile's
+  `defaultRole`. Starting at `slow` needs a one-line reason in the spec.
 - **A miss**, for one delegated change, is: STATUS `partial` or `blocked` because of the work
   itself; a done gate without real verification output; a reviewer verdict `changes needed` with a
   blocker on the same change; or your own verification failing.

@@ -13,7 +13,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import os from "node:os";
 import path from "node:path";
 
-import { formatRoleTable, loadRoleTable } from "../index.js";
+import { loadRoleTable } from "../index.js";
 
 const TMP_BASE = existsSync("/tmp/opencode") ? "/tmp/opencode" : os.tmpdir();
 
@@ -61,28 +61,6 @@ test("loadRoleTable keeps an empty-model role and includes it in the table", () 
   assert.deepEqual(vision, { name: "vision", model: "", description: "image inspection" });
   assert.equal(table.mapping.sidekick, "beta");
   assert.deepEqual(table.escalation, ["beta", "alpha"]);
-});
-
-test("formatRoleTable keeps an empty model as unavailable and renders the rules line", () => {
-  const configDir = makeConfigDir(structuredClone(ROLES));
-  const text = formatRoleTable(loadRoleTable(configDir, "demo"));
-  assert.match(text, /^Roles \(profile demo\):$/m);
-  assert.match(text, /^- vision: unavailable - image inspection$/m);
-  assert.match(text, /^Agent defaults: orchestrator=alpha, sidekick=beta$/m);
-  assert.match(text, /^Escalation ladder: beta -> alpha$/m);
-  assert.match(
-    text,
-    /^Rules: pick a role per delegation; pass its literal model id as the subagent model; on a miss escalate one rung \(skill fusion-delegation-spec\)\.$/m,
-  );
-});
-
-test("formatRoleTable has no unavailable row when every role has a model", () => {
-  const data = structuredClone(ROLES);
-  data.roles.vision.model = "test-provider/vision-model";
-  const configDir = makeConfigDir(data);
-  const text = formatRoleTable(loadRoleTable(configDir, "demo"));
-  assert.match(text, /^- vision: test-provider\/vision-model - image inspection$/m);
-  assert.doesNotMatch(text, /: unavailable/);
 });
 
 test("loadRoleTable rejects a missing, empty, or unknown escalation ladder", () => {

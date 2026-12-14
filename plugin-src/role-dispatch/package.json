@@ -1,0 +1,43 @@
+{
+  "name": "opencode-role-dispatch",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Role-based delegation, request role tables, and profile switching for OpenCode",
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "roles",
+    "profiles",
+    "subagents"
+  ],
+  "type": "module",
+  "exports": {
+    ".": "./index.js",
+    "./tui": "./tui.tsx"
+  },
+  "bin": {
+    "validate-profile": "./bin/validate-profile.mjs"
+  },
+  "files": [
+    "index.js",
+    "tui.tsx",
+    "src/",
+    "bin/",
+    "docs/",
+    "examples/",
+    "README.md",
+    "package-lock.json"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "dependencies": {
+    "@opencode/plugin": "2.0.21",
+    "@opentui/core": "0.5.14",
+    "@opentui/solid": "0.5.14",
+    "solid-js": "1.9.12"
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "default",
+  "roles": {
+    "default": {
+      "description": "main session: orchestration, judgment, user dialogue",
+      "model": "opencode-go/deepseek-v4.1-flash#max"
+    },
+    "slow": {
+      "description": "hardest reasoning: architecture, novel design, final whole-branch review; top of the escalation ladder",
+      "model": "opencode-go/deepseek-v4.1-flash#max"
+    },
+    "plan": {
+      "description": "ordered implementation or research plans from a settled design",
+      "model": "opencode-go/deepseek-v4.1-flash#max"
+    },
+    "task": {
+      "description": "default worker: implementation, per-task review, research synthesis, experiments",
+      "model": "opencode-go/deepseek-v4.1-flash#max"
+    },
+    "smol": {
+      "description": "fast mechanical work: single-file edits, lint fixes, boilerplate, quick lookups",
+      "model": "opencode-go/deepseek-v4.1-flash#high"
+    },
+    "commit": {
+      "description": "commit and push execution, commit messages",
+      "model": "opencode-go/deepseek-v4.1-flash#high"
+    },
+    "vision": {
+      "description": "image, screenshot, diagram and visual PDF inspection; requires a vision-capable model",
+      "model": "opencode-go/glm-5.3-flash"
+    },
+    "tiny": {
+      "description": "session titles and compaction summaries",
+      "model": "opencode-go/deepseek-v4.1-flash#high"
+    }
+  },
+  "defaultRole": "default",
+  "escalation": [
+    "smol",
+    "task",
+    "slow"
+  ]
+}

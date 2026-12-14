@@ -1,6 +1,6 @@
 # Review Task Template
 
-Copy this into a `subagent` delegation for reviewer. Every section is required: fill it, or write "none" with a reason. Delete the guidance italic lines before sending.
+Copy this into a `delegate` call for reviewer. Every section is required: fill it, or write "none" with a reason. Delete the guidance italic lines before sending.
 
 ## Objective
 
@@ -54,10 +54,9 @@ _Expected: <what the output should show>._
 
 ## Role
 
-<!-- REQUIRED: a role from the injected role table. Default: the target agent's mapped role. Use the role whose description fits the work; an image input needs a role whose description covers it. -->
+<!-- REQUIRED: a role from the injected role table. Default: the profile's defaultRole (marked in the table). Use the role whose description fits the work; an image input needs a role whose description covers it. -->
 
 - Role: <role name from the table>
-- Model: <literal model id of that role from the table>
 - Attempt: <1 | escalated from <role> because <one-line gap>>
 
 ## Report contract

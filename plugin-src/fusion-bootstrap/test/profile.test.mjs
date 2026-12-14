@@ -211,7 +211,7 @@ test("no state file resolves to default", () => {
   );
 });
 
-test("OC_PROFILE injects the named profile's role table", async () => {
+test("OC_PROFILE injects the named profile's primary reminder", async () => {
   const configDir = makeConfigDir();
   writeRoles(configDir, "nightsense", {
     roles: {
@@ -230,8 +230,8 @@ test("OC_PROFILE injects the named profile's role table", async () => {
   const input = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(input);
   const text = injectedText(input);
-  assert.ok(text.includes("Roles (profile nightsense)"));
-  assert.ok(text.includes("- small: test-provider/oc-one-off - one-off role"));
+  assert.ok(text.includes("check the skill catalog"));
+  assert.ok(!text.includes("Roles ("), "the bootstrap does not inject a role table");
 });
 
 test("an invalid OC_PROFILE falls back to the usable global profile", async () => {
@@ -258,6 +258,6 @@ test("an invalid OC_PROFILE falls back to the usable global profile", async () =
   const input = { agent: "orchestrator", sessionID: "ses_root", system: [] };
   await handler(input);
   const text = injectedText(input);
-  assert.ok(text.includes("Roles (profile cheap-local)"));
-  assert.ok(text.includes("- medium: test-provider/oc-fallback - fallback role"));
+  assert.ok(text.includes("check the skill catalog"));
+  assert.ok(!text.includes("Roles ("), "the bootstrap does not inject a role table");
 });

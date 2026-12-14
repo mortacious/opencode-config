@@ -3,6 +3,8 @@
 // Input is the entries returned by the subagents.background RPC. The footer
 // shows the first entry as one muted line - "* shell: <cmd>", "* agent:
 // <agent> - <desc> [<model tail>]", "* image: <path>", or "* job: <jobID>" -
+// (the same short "id#variant" form is reused by the row formatter in tui.tsx
+// via formatModelLabel),
 // with a " +N" count of the remaining entries, or null when nothing runs. A
 // subagent entry carries its child session id: the tail is that child's model
 // id (plus "#variant") and the segment is clickable in the TUI. Output is
@@ -62,6 +64,29 @@ export function formatModelTail(model: BackgroundModel | undefined): string {
       ? model.variant
       : "";
   return model.id + (variant ? "#" + variant : "");
+}
+
+// Compact single-line model label for a width-capped slot: the short
+// "id#variant" tail truncated to `max` columns. The variant is never the part
+// that gets dropped to truncation - the id shrinks around it ("<idPart>...#v")
+// and only when even the suffix cannot fit is the suffix itself cut. Empty when
+// the model has no id; non-finite or tiny widths clamp to at least 1 column.
+export function formatModelLabel(
+  model: { id?: string; variant?: string } | undefined,
+  max: number
+): string {
+  if (!model || typeof model.id !== "string" || !model.id) return "";
+  const width = Number.isFinite(max) ? Math.max(1, Math.floor(max)) : 1;
+  const suffix =
+    typeof model.variant === "string" && model.variant && model.variant !== "default"
+      ? "#" + model.variant
+      : "";
+  const full = model.id + suffix;
+  if (full.length <= width) return full;
+  if (!suffix) return truncate(full, width);
+  const idRoom = width - 3 - suffix.length;
+  if (idRoom >= 1) return model.id.slice(0, idRoom) + "..." + suffix;
+  return truncate(suffix, width);
 }
 
 // Clamp a measured width to the footer's 8..80 column range; a non-finite

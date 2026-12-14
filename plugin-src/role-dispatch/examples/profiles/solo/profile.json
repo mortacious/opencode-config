@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "name": "solo",
+  "roles": {
+    "solo": {
+      "description": "Does the work end to end.",
+      "model": "provider/model"
+    }
+  },
+  "defaultRole": "solo"
+}

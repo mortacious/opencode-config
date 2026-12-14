@@ -14,6 +14,9 @@ permissions:
   - action: subagent
     resource: "analyst"
     effect: allow
+  - action: delegate
+    resource: "*"
+    effect: deny
   # Shell: deny by default, then allow by family. Permissions evaluate
   # findLast (last matching rule wins), so this block reads top to bottom as
   # general allow -> specific deny -> specific re-allow.

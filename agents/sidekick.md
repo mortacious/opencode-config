@@ -14,6 +14,9 @@ permissions:
   - action: edit
     resource: "*"
     effect: allow
+  - action: delegate
+    resource: "*"
+    effect: deny
   - action: shell
     resource: "*"
     effect: allow

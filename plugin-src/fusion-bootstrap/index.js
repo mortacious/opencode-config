@@ -12,13 +12,11 @@
 //   that the ACTIVE profile's roles.json lists in its agents mapping: check the
 //   skill catalog before acting; delegations load the fusion-delegation-spec
 //   skill and fill a dispatch template from its templates/ directory instead of
-//   a freehand task spec. When the profile carries roles.json, a compact
-//   model-role table is appended to the same part so the primary can pick a
-//   role and pass its literal model id on the subagent call. A primary the
-//   mapping does not list (a project that ships its own agents) gets the role
-//   table and the permission brief only, never the Fusion reminder. No roster
-//   list lives here: the mode comes from agent info and the mapping from the
-//   profile, so a new agents/<name>.md is picked up as-is.
+//   a freehand task spec. A primary the mapping does not list (a project that
+//   ships its own agents) gets the permission brief only, never the Fusion
+//   reminder. No roster list lives here: the mode comes from agent info and
+//   the mapping from the profile, so a new agents/<name>.md is picked up
+//   as-is. The role table is injected by the separate role-dispatch plugin.
 // - Child sessions (any session with a structural parentID): the task prompt
 //   is the full specification, load the skills it names, and the report MUST
 //   begin with the "SKILLS:" line so a skipped load is visible. Every
@@ -173,46 +171,6 @@ export function loadRoleTable(configDir, profile) {
     if (models.get(role) === "") return null;
   }
   return { profile, entries, mapping, escalation };
-}
-
-// The role contract rides every primary request, so the whole block is capped
-// at 15 lines: header, role rows, one optional overflow marker, then the agent
-// defaults, escalation ladder, and rules lines. The authored row cap is 12; the
-// total-line cap is the tighter bound once the three trailing lines are counted,
-// so an overlong table collapses into "- ... N more".
-export const MAX_ROLE_BLOCK_LINES = 15;
-const MAX_ROLE_ROWS = 12;
-const ROLE_BLOCK_TAIL_LINES = 3; // agent defaults, escalation ladder, rules
-
-const ROLE_RULES =
-  "Rules: pick a role per delegation; pass its literal model id as the subagent model; " +
-  "on a miss escalate one rung (skill fusion-delegation-spec).";
-
-export function formatRoleTable(table) {
-  if (!table) return "";
-  const lines = ["Roles (profile " + table.profile + "):"];
-  const rowBudget = MAX_ROLE_BLOCK_LINES - 1 - ROLE_BLOCK_TAIL_LINES;
-  const authored = table.entries.length;
-  let shown = Math.min(authored, MAX_ROLE_ROWS, rowBudget);
-  if (shown < authored) {
-    // The overflow marker occupies a row line of its own.
-    shown = Math.min(shown, rowBudget - 1);
-  }
-  for (const entry of table.entries.slice(0, shown)) {
-    const model = entry.model === "" ? "unavailable" : entry.model;
-    const description = entry.description === "" ? "" : " - " + entry.description;
-    lines.push("- " + entry.name + ": " + model + description);
-  }
-  if (shown < authored) lines.push("- ... " + (authored - shown) + " more");
-  lines.push(
-    "Agent defaults: " +
-      Object.keys(table.mapping)
-        .map((name) => name + "=" + table.mapping[name])
-        .join(", "),
-  );
-  lines.push("Escalation ladder: " + table.escalation.join(" -> "));
-  lines.push(ROLE_RULES);
-  return lines.join("\n");
 }
 
 // ---------------------------------------------------------------------------
@@ -374,8 +332,8 @@ function inject(input, text) {
 }
 
 // Testable decision core: resolves parentage, picks the reminder for the
-// session kind, appends the session agent's permission brief, and appends the
-// active profile's role table for primaries.
+// session kind, appends the session agent's permission brief, and gates the
+// primary reminder on the active profile's agent mapping.
 // options: { configDir?, env?, getSession, getAgent?, location?, log? }
 // location is the plugin context's Location.Info, used only as a fallback for
 // the session directory.
@@ -471,8 +429,8 @@ export function createContextHandler(options = {}) {
 
   // The session's current directory, reread on every primary request: a
   // session_move changes it, so caching it would keep the previous profile's
-  // role table until eviction or restart. Falls back to the plugin context's
-  // directory, then "".
+  // reminder decision until eviction or restart. Falls back to the plugin
+  // context's directory, then "".
   async function sessionDirectory(sessionID) {
     if (getSession && typeof sessionID === "string" && sessionID) {
       try {
@@ -520,7 +478,7 @@ export function createContextHandler(options = {}) {
       // The Fusion reminder is for this configuration's own primaries: an agent
       // listed in the active profile's roles.json agents mapping. Any other
       // primary (a project shipping its own agents) still gets the permission
-      // brief and the role table, never the Fusion workflow nudge.
+      // brief, never the Fusion workflow nudge.
       const brief = await permissionBrief(agent);
       const directory = await sessionDirectory(input.sessionID);
       const profile = resolveActiveProfile(env, configDir, directory);
@@ -530,7 +488,6 @@ export function createContextHandler(options = {}) {
       const parts = [];
       if (wantsReminder) parts.push(PRIMARY_REMINDER);
       if (brief) parts.push(brief);
-      if (roleTable) parts.push(formatRoleTable(roleTable));
       if (parts.length === 0) return;
       inject(input, parts.join("\n\n"));
     } catch {

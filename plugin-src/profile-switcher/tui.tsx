@@ -24,6 +24,11 @@
 //   subscribing to the rpc "changed" event, applied only for events from this
 //   window's location; the subscription and both slots are unsubscribed in
 //   cleanup.
+// - Active snapshot refresh: one refreshCurrent() helper re-reads rpc current()
+//   from the mount, the rpc "changed" event, and a debounced listener on core
+//   agent changes (agent.updated / agent.created) plus an always-running 2s
+//   poll, so a switch made by another plugin (role-dispatch's /roles) updates
+//   this sidebar without a restart.
 //
 // Resilience: plugin setup runs OUTSIDE the host's Solid component tree, so
 // context.keymap.layer() cannot be called directly (it resolves a
@@ -48,7 +53,6 @@ import {
   Profile,
   type ProfileAgentModelEntry,
   type ProfileAgentRoleEntry,
-  type ProfileChangedEvent,
   type ProfileCurrentResult,
   type ProfileListResult,
   type ProfileSetResult,
@@ -78,6 +82,14 @@ const SIDEBAR_WIDTH_FALLBACK = 37;
 
 // Debounce for the reactive open-tab reclaim (see registerTabsReclaim).
 const TAB_RECLAIM_DEBOUNCE_MS = 300;
+
+// Debounce for the core agent-change refresh: one switch updates several
+// agents in a burst, so the listener coalesces them into one rpc current().
+const AGENT_REFRESH_DEBOUNCE_MS = 150;
+
+// Guaranteed refresh cadence: the poll runs even when the core agent events
+// are available, because a missed event must still converge.
+const AGENT_REFRESH_POLL_MS = 2000;
 
 // Structured ModelRef -> the normalized "providerID/id#variant" ref string the
 // server tracker uses; the "default" variant is dropped. Undefined when the
@@ -158,6 +170,21 @@ export default Plugin.define({
       return {
         headers: { "x-opencode-directory": encodeURIComponent(directory) },
       };
+    }
+
+    // The one active-snapshot refresh path: fetch rpc current() and apply all
+    // five signals. Throws only on an RPC failure; each caller owns its error
+    // policy (the mount toasts, background refreshes stay silent).
+    async function refreshCurrent(): Promise<void> {
+      const current = (await rpc.current(
+        {},
+        rpcOptions()
+      )) as ProfileCurrentResult;
+      setActive(current.active);
+      setAgents(current.agents ?? []);
+      setRoles(current.roles ?? []);
+      setAgentRoles(current.agentRoles ?? []);
+      setEscalation(current.escalation ?? []);
     }
 
     // Best-effort refresh of the TUI's own per-location agent-model cache. The
@@ -330,15 +357,7 @@ export default Plugin.define({
     void populateTracker();
 
     try {
-      const current = (await rpc.current(
-        {},
-        rpcOptions()
-      )) as ProfileCurrentResult;
-      setActive(current.active);
-      setAgents(current.agents ?? []);
-      setRoles(current.roles ?? []);
-      setAgentRoles(current.agentRoles ?? []);
-      setEscalation(current.escalation ?? []);
+      await refreshCurrent();
       // A window opened while another window already switched (or launched
       // with `oc <profile>`) starts with a stale cache; refresh it once here
       // so its first new session sees the active profile's models.
@@ -368,32 +387,12 @@ export default Plugin.define({
         ) {
           return;
         }
-        const data = event.data as
-          | ProfileChangedEvent
-          | Readonly<Record<string, unknown>>;
-        if (data && typeof data.active === "string") {
-          setActive(data.active);
-        }
-        if (data && Array.isArray(data.agents)) {
-          setAgents(data.agents as ProfileAgentModelEntry[]);
-        }
-        if (data) {
-          // The role table always follows the event's active profile: a
-          // profile without authored roles clears it (legacy agent rows).
-          setRoles(
-            Array.isArray(data.roles)
-              ? (data.roles as ProfileRoleModelEntry[])
-              : []
-          );
-          setAgentRoles(
-            Array.isArray(data.agentRoles)
-              ? (data.agentRoles as ProfileAgentRoleEntry[])
-              : []
-          );
-          setEscalation(
-            Array.isArray(data.escalation) ? (data.escalation as string[]) : []
-          );
-        }
+        // The event only says "something changed"; rpc current() is the
+        // authoritative snapshot (and the same path the mount uses), so
+        // re-read it instead of trusting the payload shape.
+        void refreshCurrent().catch(() => {
+          // best-effort: keep the last known snapshot
+        });
         // A sibling window in the SAME location just switched; this window's
         // TUI agent cache is equally stale, so refresh it too (fire-and-forget:
         // the handler must not block the event bus).
@@ -403,6 +402,66 @@ export default Plugin.define({
     } catch (err) {
       degrade("changed subscription", err);
     }
+
+    // Core agent-model changes are the second refresh source: a switch made by
+    // another plugin (role-dispatch's /roles) updates the active record and the
+    // agent models but never emits profile-switcher's "changed" event, so this
+    // sidebar would keep the old profile's rows. Any core agent update re-reads
+    // the active snapshot through the same rpc current() path, debounced to
+    // coalesce a switch's burst of updates. The handler runs on the host event
+    // bus and must never throw.
+    let agentRefreshDisposed = false;
+    let agentRefreshTimer: ReturnType<typeof setTimeout> | undefined;
+    function scheduleCurrentRefresh(): void {
+      if (agentRefreshDisposed) return;
+      if (agentRefreshTimer !== undefined) clearTimeout(agentRefreshTimer);
+      agentRefreshTimer = setTimeout(() => {
+        agentRefreshTimer = undefined;
+        if (agentRefreshDisposed) return;
+        void refreshCurrent().catch(() => {
+          // best-effort: keep the last known snapshot
+        });
+      }, AGENT_REFRESH_DEBOUNCE_MS);
+    }
+    disposers.push(() => {
+      agentRefreshDisposed = true;
+      if (agentRefreshTimer !== undefined) clearTimeout(agentRefreshTimer);
+      agentRefreshTimer = undefined;
+    });
+
+    // Subscribe to each agent event independently for immediacy. The 2s poll
+    // below still runs ALWAYS: a missed event (no data bus, a partial
+    // subscription, a switch whose agent update never fires) must not leave
+    // the sidebar stale, so the poll is a guarantee, not a fallback.
+    try {
+      if (!context.data) throw new Error("no data bus");
+      const subscribe = context.data.on.bind(context.data) as unknown as (
+        type: string,
+        handler: () => void
+      ) => () => void;
+      try {
+        disposers.push(subscribe("agent.updated", scheduleCurrentRefresh));
+      } catch (err) {
+        degrade("agent.updated subscription", err);
+      }
+      try {
+        disposers.push(subscribe("agent.created", scheduleCurrentRefresh));
+      } catch (err) {
+        degrade("agent.created subscription", err);
+      }
+    } catch (err) {
+      degrade("agent change subscription", err);
+    }
+
+    // Exactly one interval per plugin load; the disposed flag is set by the
+    // disposer registered above, so a tick racing cleanup does nothing.
+    const poll = setInterval(() => {
+      if (agentRefreshDisposed) return;
+      void refreshCurrent().catch(() => {
+        // best-effort: keep the last known snapshot
+      });
+    }, AGENT_REFRESH_POLL_MS);
+    disposers.push(() => clearInterval(poll));
 
     async function switchTo(name: string): Promise<void> {
       try {
@@ -422,21 +481,11 @@ export default Plugin.define({
         // already sees them. Awaited so it lands before the user's next prompt
         // is likely to create a session.
         await refreshAgentCache();
-        void (async () => {
-          try {
-            const current = (await rpc.current(
-              {},
-              rpcOptions()
-            )) as ProfileCurrentResult;
-            setActive(current.active);
-            setAgents(current.agents ?? []);
-            setRoles(current.roles ?? []);
-            setAgentRoles(current.agentRoles ?? []);
-            setEscalation(current.escalation ?? []);
-          } catch {
-            // background refresh is best-effort
-          }
-        })();
+        // Background snapshot refresh is best-effort; the sidebar already
+        // shows the switch result above.
+        void refreshCurrent().catch(() => {
+          // background refresh is best-effort
+        });
         let message = "Profile switched: " + result.active;
         const fallbacks = result.applied.filter((entry) => entry.fallback);
         if (fallbacks.length > 0) {

@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "nightsense",
+  "roles": {
+    "default": {
+      "description": "main session: orchestration, judgment, user dialogue",
+      "model": "openrouter/z-ai/glm-5.3-flash#max"
+    },
+    "slow": {
+      "description": "hardest reasoning: architecture, novel design, final whole-branch review; top of the escalation ladder",
+      "model": "openrouter/z-ai/glm-5.3-flash#max"
+    },
+    "plan": {
+      "description": "ordered implementation or research plans from a settled design",
+      "model": "openrouter/z-ai/glm-5.3-flash#max"
+    },
+    "task": {
+      "description": "default worker: implementation, per-task review, research synthesis, experiments",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max"
+    },
+    "smol": {
+      "description": "fast mechanical work: single-file edits, lint fixes, boilerplate, quick lookups",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max"
+    },
+    "commit": {
+      "description": "commit and push execution, commit messages",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max"
+    },
+    "vision": {
+      "description": "image, screenshot, diagram and visual PDF inspection; requires a vision-capable model",
+      "model": "openrouter/z-ai/glm-5.3-flash#max"
+    },
+    "tiny": {
+      "description": "session titles and compaction summaries",
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max"
+    }
+  },
+  "defaultRole": "default",
+  "escalation": [
+    "smol",
+    "task",
+    "slow"
+  ]
+}

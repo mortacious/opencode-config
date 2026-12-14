@@ -38,7 +38,9 @@
 // token for a waiting child, the bold agent name, and the task label (the
 // child session's title with a leading "@<agent> subagent" prefix stripped,
 // "Child session" when the title is absent or prefix-only); line 2 is
-// 3-space indented and carries the model label, the usage figure (percent of
+// 3-space indented and carries the short model label (the same "id#variant"
+// tail the background footer shows, from formatModelLabel, so the variant
+// survives truncation), the usage figure (percent of
 // the context window when the model's limit is known, otherwise the compact
 // token count - never both), and cost. A waiting row's line 2 is instead the
 // waiting reason: "waiting: <reason>" for a pending permission or form ask
@@ -155,6 +157,7 @@ import {
   MAX_BACKGROUND_LENGTH,
   backgroundClickTarget,
   backgroundSegments,
+  formatModelLabel,
 } from "./footer.js";
 
 function errorText(err: unknown): string {
@@ -788,9 +791,9 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
   //           "waiting" token for a waiting child, bold agent, task label,
   //           one gap column between each
   //   line 2: 3-space indent, then either the waiting reason ("waiting: <ask>",
-  //           or "waiting for background work") or the model, usage
-  //           (percent-of-context, or the token count when the limit is
-  //           unknown), and cost
+  //           or "waiting for background work") or the short "id#variant"
+  //           model tail, usage (percent-of-context, or the token count when
+  //           the limit is unknown), and cost
   // Every text is cut to the measured sidebar width and never wraps. Line 1's
   // task label gets the width left after the leading marker, the 1-column
   // bullet, its gap, the waiting token and its gap when present, the agent
@@ -814,7 +817,11 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
     const detail = sessionInfo().get(id);
     const agent =
       typeof row.agent === "string" && row.agent ? row.agent : "subagent";
-    const model = resolveModel(context, liveEntry?.modelRef ?? detail?.model);
+    // Line 2 shows the short "id#variant" tail (the footer's form) rather than
+    // the display name, so a narrow model column can only cut the id and never
+    // the variant; the display name remains the fallback when there is no id.
+    const ref = liveEntry?.modelRef ?? detail?.model;
+    const model = resolveModel(context, ref);
     // Running children use the poll's newest-assistant-message tokens; until the
     // first poll result arrives they also use the one-shot cached fetch as a
     // warm-up. Finished children use the shared cache, which the poll kept
@@ -847,7 +854,8 @@ function SubagentsSection(props: { context: Plugin.Context; sessionID: string })
         )
       : truncate(
           "   " +
-            truncate(model.label, modelMax) +
+            (formatModelLabel(ref, modelMax) ||
+              truncate(model.label, modelMax)) +
             "  " +
             usageText(tokens, model.contextLimit) +
             "  " +

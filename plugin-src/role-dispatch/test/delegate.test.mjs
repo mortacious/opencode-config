@@ -79,7 +79,7 @@ function createFakeEditor(tools) {
   };
 }
 
-function makeNative(id = "subagent", options = { codemode: false }) {
+function makeNative(id = "subagent", options = { codemode: false }, outputSchema) {
   const calls = [];
   return {
     calls,
@@ -87,6 +87,7 @@ function makeNative(id = "subagent", options = { codemode: false }) {
       id,
       name: id,
       input: { type: "object", properties: {}, additionalProperties: true },
+      ...(outputSchema === undefined ? {} : { output: outputSchema }),
       description: "fake native " + id,
       options,
       async execute(input, context) {
@@ -154,6 +155,53 @@ test("delegate carries the native permission gate", async () => {
   const gatedSetup = await setup({ profilesDir, tools: [gated.tool] });
   assert.equal(gatedSetup.delegate.options.codemode, false);
   assert.equal(gatedSetup.delegate.options.permission, "subagent");
+});
+
+test("delegate carries the native output schema", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const schema = {
+    type: "object",
+    properties: { task_id: { type: "string" } },
+  };
+  const native = makeNative("subagent", { codemode: false }, schema);
+  const { delegate } = await setup({ profilesDir, tools: [native.tool] });
+
+  assert.deepEqual(delegate.output, schema);
+});
+
+test("delegate falls back to a permissive output schema", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const native = makeNative();
+  const { delegate } = await setup({ profilesDir, tools: [native.tool] });
+
+  assert.equal(typeof delegate.output, "object");
+  assert.ok(delegate.output);
+  assert.deepEqual(delegate.output, {});
+});
+
+test("execute returns the native structured output", async () => {
+  const { profilesDir } = tempProfiles((dir) => putProfile(dir, "team", teamProfile()));
+  const schema = { type: "object" };
+  const native = makeNative("subagent", { codemode: false }, schema);
+  const output = { task_id: "task-1", session_id: "ses_child" };
+  native.tool.execute = async () => ({
+    content: "native-result",
+    metadata: Object.freeze({ native: true }),
+    output,
+  });
+  const { delegate } = await setup({ profilesDir, tools: [native.tool] });
+
+  const result = await delegate.execute(
+    { agent: "worker", description: "do", prompt: "go" },
+    { sessionID: "ses_1" },
+  );
+
+  assert.deepEqual(result.output, output);
+  assert.deepEqual(result.metadata, {
+    native: true,
+    role: "builder",
+    model: "test/provider#variant",
+  });
 });
 
 test("delegate resolves the profile from the session directory", async () => {

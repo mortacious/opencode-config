@@ -24,6 +24,19 @@ test("findNativeTool returns the native options", () => {
   assert.deepEqual(found.options, options);
 });
 
+test("findNativeTool captures the native output schema", () => {
+  const schema = {
+    type: "object",
+    properties: { task_id: { type: "string" } },
+  };
+  const withOutput = { ...fakeTool("subagent"), output: schema };
+  const found = findNativeTool({ list: () => [withOutput] });
+  assert.deepEqual(found.output, schema);
+
+  const plain = findNativeTool({ list: () => [fakeTool("subagent")] });
+  assert.equal(plain.output, undefined);
+});
+
 test("findNativeTool prefers subagent over task", () => {
   const editor = { list: () => [fakeTool("task"), fakeTool("subagent")] };
   const found = findNativeTool(editor);

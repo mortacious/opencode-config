@@ -1,18 +1,40 @@
-// profile-switcher: pure profile generation core.
+// profile-switcher: profile generation core and profile lifecycle operations.
 //
-// Given a profile spec and (optionally) the roles data of the base profile it
-// derives the authored roles.json data, validates it with the same helpers the
-// repo scripts use, and renders the three texts a profile owns:
+// The generation half is pure. Given a profile spec and (optionally) the roles
+// data of the base profile it derives the authored roles.json data, validates
+// it with the same helpers the repo scripts use, and renders the three texts a
+// profile owns:
 //
 //   roles.json     authored mapping (roles, agents, escalation, tools)
 //   opencode.jsonc GENERATED overlay from roles-sync.mjs
 //   profile.json   generic v1 profile from roles-to-profile.mjs
 //
-// Everything is dependency-injected: this module never imports scripts/, never
-// touches the filesystem, process.cwd, or the environment. Callers pass the
-// resolved catalog (agent names, provider ids, declared variants) in deps.
+// The lifecycle half (createProfile, updateProfile, removeProfile) persists
+// those texts atomically under the injected profilesDir only, plus a private
+// snapshot directory under os.tmpdir() while an update is in flight. It never
+// imports scripts/, never reads process.cwd or the environment at module load,
+// and never writes the active-profile marker or touches the switch machinery.
+// Callers pass the resolved catalog (agent names, provider ids, declared
+// variants) and the active-profile references in env.
 //
 // All files ASCII only.
+
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { isSafeProfileName } from "../shared/active-profile.js";
 
 export type ProfileRoleSpec = {
   model: string;
@@ -475,5 +497,840 @@ export function buildArtifacts(
     overlayText: deps.rolesSync.renderOverlay(expansion),
     profileText: deps.rolesToProfile.renderProfileText(conversion.profile),
     notes,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Lifecycle operations: create, update, remove
+// ---------------------------------------------------------------------------
+
+export type LifecycleEnv = {
+  configDir: string;
+  profilesDir: string;
+  defaultAgent: string;
+  agentNames: Set<string>;
+  providerIds: Set<string>;
+  variants: Map<string, Map<string, Set<string>>>;
+  rolesSync: BuildDeps["rolesSync"];
+  rolesToProfile: BuildDeps["rolesToProfile"];
+  activeName: string | null;
+  references: {
+    global: string | null;
+    locations: Array<{ directory: string; name: string }>;
+  };
+};
+
+export type LifecycleSuccess = {
+  ok: true;
+  action: "create" | "update" | "remove";
+  name: string;
+  files: string[];
+  notes: string[];
+  delta?: string[];
+  references?: string[];
+  roles: string[];
+  defaultRole?: string;
+  agentMap?: Record<string, string>;
+  escalation?: string[];
+  base?: string;
+};
+
+export type LifecycleErr = {
+  ok: false;
+  code:
+    | "invalid_spec"
+    | "invalid_name"
+    | "unsafe_name"
+    | "exists"
+    | "unknown_profile"
+    | "unknown_base"
+    | "protected"
+    | "not_confirmed"
+    | "last_profile"
+    | "referenced"
+    | "write_failed"
+    | "rollback_failed";
+  message: string;
+};
+
+export type LifecycleResult = LifecycleSuccess | LifecycleErr;
+
+type RolesFileResult =
+  | { ok: true; data: PlainRecord }
+  | { ok: false; message: string };
+
+function lifecycleFail(
+  code: LifecycleErr["code"],
+  message: string
+): LifecycleErr {
+  return { ok: false, code, message };
+}
+
+function buildDeps(env: LifecycleEnv): BuildDeps {
+  return {
+    rolesSync: env.rolesSync,
+    rolesToProfile: env.rolesToProfile,
+    agentNames: env.agentNames,
+    providerIds: env.providerIds,
+    variants: env.variants,
+  };
+}
+
+function profileDirectory(env: LifecycleEnv, name: string): string {
+  return join(env.profilesDir, name);
+}
+
+function isDirectoryAt(path: string): boolean {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
+function isFileAt(path: string): boolean {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// The store-wide safety rule: one safe path segment, not "." or "..". The
+// invalid_name/unsafe_name split only classifies the shared rule's refusals.
+function nameError(name: unknown): LifecycleErr | null {
+  if (typeof name !== "string" || name.length === 0) {
+    return lifecycleFail(
+      "invalid_name",
+      "profile name must be a non-empty string"
+    );
+  }
+  if (!isSafeProfileName(name)) {
+    return lifecycleFail(
+      "unsafe_name",
+      "profile name " +
+        JSON.stringify(name) +
+        " must be a single, safe path segment"
+    );
+  }
+  return null;
+}
+
+function specNameError(spec: unknown, name: string): LifecycleErr | null {
+  if (!isRecord(spec)) {
+    return lifecycleFail("invalid_spec", "spec must be an object");
+  }
+  if (spec.name !== undefined && spec.name !== name) {
+    return lifecycleFail(
+      "invalid_spec",
+      "spec.name " +
+        JSON.stringify(spec.name) +
+        " must equal profile name " +
+        JSON.stringify(name)
+    );
+  }
+  return null;
+}
+
+function readRolesFile(env: LifecycleEnv, name: string): RolesFileResult {
+  const file = join(profileDirectory(env, name), "roles.json");
+  let text: string;
+  try {
+    text = readFileSync(file, "utf8");
+  } catch {
+    return {
+      ok: false,
+      message: 'profile "' + name + '" has no readable roles.json',
+    };
+  }
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    return {
+      ok: false,
+      message: 'profile "' + name + '" roles.json is not valid JSON',
+    };
+  }
+  if (!isRecord(data)) {
+    return {
+      ok: false,
+      message: 'profile "' + name + '" roles.json is not an object',
+    };
+  }
+  return { ok: true, data };
+}
+
+function nonAscii(text: string): boolean {
+  return /[^\x00-\x7f]/.test(text);
+}
+
+let tempSequence = 0;
+
+// Write a sibling temp file, then rename it over the target. A failed rename
+// removes the temp file so the profile directory keeps no litter.
+function atomicWrite(file: string, text: string): void {
+  const temp =
+    file + ".tmp." + process.pid + "." + Date.now() + "." + tempSequence;
+  tempSequence += 1;
+  try {
+    writeFileSync(temp, text, { encoding: "utf8" });
+    renameSync(temp, file);
+  } catch (error) {
+    try {
+      rmSync(temp, { force: true });
+    } catch {
+      // best effort
+    }
+    throw error;
+  }
+}
+
+function deepEqual(left: unknown, right: unknown): boolean {
+  if (left === right) {
+    return true;
+  }
+  if (Array.isArray(left) || Array.isArray(right)) {
+    if (
+      !Array.isArray(left) ||
+      !Array.isArray(right) ||
+      left.length !== right.length
+    ) {
+      return false;
+    }
+    for (let index = 0; index < left.length; index += 1) {
+      if (!deepEqual(left[index], right[index])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  if (isRecord(left) && isRecord(right)) {
+    const leftKeys = Object.keys(left);
+    if (leftKeys.length !== Object.keys(right).length) {
+      return false;
+    }
+    for (const key of leftKeys) {
+      if (!hasOwn(right, key) || !deepEqual(left[key], right[key])) {
+        return false;
+      }
+    }
+    return true;
+  }
+  return false;
+}
+
+function asRecord(value: unknown): PlainRecord {
+  return isRecord(value) ? value : {};
+}
+
+// Re-read the three files and prove roles.json has no overlay drift and that
+// profile.json deep-equals the conversion of the stored roles data.
+function verifyArtifacts(
+  directory: string,
+  name: string,
+  defaultAgent: string,
+  built: BuildOk,
+  deps: BuildDeps
+): string | null {
+  const rolesFile = join(directory, "roles.json");
+  const overlayFile = join(directory, "opencode.jsonc");
+  const profileFile = join(directory, "profile.json");
+
+  let rolesText: string;
+  try {
+    rolesText = readFileSync(rolesFile, "utf8");
+  } catch (error) {
+    return "roles.json is unreadable: " + errorText(error);
+  }
+  if (rolesText !== built.rolesText) {
+    return "roles.json does not match the generated text";
+  }
+  let rolesData: unknown;
+  try {
+    rolesData = JSON.parse(rolesText);
+  } catch (error) {
+    return "roles.json is not valid JSON after writing: " + errorText(error);
+  }
+  if (!isRecord(rolesData)) {
+    return "roles.json is not an object after writing";
+  }
+
+  let overlayText: string;
+  try {
+    overlayText = readFileSync(overlayFile, "utf8");
+  } catch (error) {
+    return "opencode.jsonc is unreadable: " + errorText(error);
+  }
+  let expectedOverlay: string;
+  try {
+    expectedOverlay = deps.rolesSync.renderOverlay(
+      deps.rolesSync.buildExpansion(rolesData)
+    );
+  } catch (error) {
+    return "overlay regeneration failed: " + errorText(error);
+  }
+  if (overlayText !== expectedOverlay) {
+    return "opencode.jsonc drifted from roles.json";
+  }
+
+  let profileText: string;
+  try {
+    profileText = readFileSync(profileFile, "utf8");
+  } catch (error) {
+    return "profile.json is unreadable: " + errorText(error);
+  }
+  if (profileText !== built.profileText) {
+    return "profile.json does not match the rendered text";
+  }
+  let profile: unknown;
+  try {
+    profile = JSON.parse(profileText);
+  } catch (error) {
+    return "profile.json is not valid JSON after writing: " + errorText(error);
+  }
+  let conversion: { profile: unknown };
+  try {
+    conversion = deps.rolesToProfile.convertProfile(
+      name,
+      rolesData,
+      defaultAgent
+    );
+  } catch (error) {
+    return "profile conversion failed while verifying: " + errorText(error);
+  }
+  if (!deepEqual(profile, conversion.profile)) {
+    return "profile.json does not match the conversion";
+  }
+  return null;
+}
+
+function roleNames(rolesData: PlainRecord): string[] {
+  return isRecord(rolesData.roles) ? Object.keys(rolesData.roles) : [];
+}
+
+function stringList(value: unknown): string[] {
+  return Array.isArray(value)
+    ? value.filter((entry): entry is string => typeof entry === "string")
+    : [];
+}
+
+function textList(values: string[]): string {
+  return values.length === 0 ? "none" : values.join(", ");
+}
+
+// Compact, human-readable changes between the pre-write roles data and the
+// newly built artifacts.
+function deltaLines(
+  baseData: PlainRecord | null,
+  built: BuildOk,
+  defaultAgent: string
+): string[] {
+  const lines: string[] = [];
+  const baseRoles = baseData !== null ? asRecord(baseData.roles) : {};
+  const nextRoles = asRecord(built.rolesData.roles);
+
+  for (const roleName of Object.keys(nextRoles)) {
+    if (!hasOwn(baseRoles, roleName)) {
+      lines.push('role + "' + roleName + '"');
+    }
+  }
+  for (const roleName of Object.keys(baseRoles)) {
+    if (!hasOwn(nextRoles, roleName)) {
+      lines.push('role - "' + roleName + '"');
+    }
+  }
+  for (const roleName of Object.keys(nextRoles)) {
+    if (!hasOwn(baseRoles, roleName)) {
+      continue;
+    }
+    const before = asRecord(baseRoles[roleName]);
+    const after = asRecord(nextRoles[roleName]);
+    if (!deepEqual(before.model, after.model)) {
+      lines.push('role ~ "' + roleName + '" model');
+    }
+    if (!deepEqual(before.description, after.description)) {
+      lines.push('role ~ "' + roleName + '" description');
+    }
+    if (!deepEqual(before.tags, after.tags)) {
+      lines.push('role ~ "' + roleName + '" tags');
+    }
+  }
+
+  const baseAgents = baseData !== null ? asRecord(baseData.agents) : {};
+  const previousDefault =
+    typeof baseAgents[defaultAgent] === "string"
+      ? (baseAgents[defaultAgent] as string)
+      : "none";
+  if (previousDefault !== built.defaultRole) {
+    lines.push("defaultRole " + previousDefault + " -> " + built.defaultRole);
+  }
+
+  const baseEscalation =
+    baseData !== null ? stringList(baseData.escalation) : [];
+  if (!deepEqual(baseEscalation, built.escalation)) {
+    lines.push(
+      "escalation " +
+        textList(baseEscalation) +
+        " -> " +
+        textList(built.escalation)
+    );
+  }
+
+  const nextAgents = built.agentMap;
+  const agentOrder = Object.keys(baseAgents);
+  for (const agentName of Object.keys(nextAgents)) {
+    if (!agentOrder.includes(agentName)) {
+      agentOrder.push(agentName);
+    }
+  }
+  for (const agentName of agentOrder) {
+    const before =
+      typeof baseAgents[agentName] === "string"
+        ? (baseAgents[agentName] as string)
+        : "none";
+    const after = hasOwn(nextAgents, agentName)
+      ? nextAgents[agentName]
+      : "none";
+    if (before !== after) {
+      lines.push("agent " + agentName + ": " + before + " -> " + after);
+    }
+  }
+
+  const baseTools = baseData !== null ? asRecord(baseData.tools) : {};
+  const nextTools = asRecord(built.rolesData.tools);
+  const baseDeny = stringList(baseTools.deny);
+  const nextDeny = stringList(nextTools.deny);
+  if (!deepEqual(baseDeny, nextDeny)) {
+    lines.push(
+      "tools.deny " + textList(baseDeny) + " -> " + textList(nextDeny)
+    );
+  }
+
+  return lines;
+}
+
+export async function createProfile(
+  args: { name: string; spec: ProfileSpec; base?: string },
+  env: LifecycleEnv
+): Promise<LifecycleResult> {
+  if (!isRecord(args)) {
+    return lifecycleFail(
+      "invalid_spec",
+      "createProfile arguments must be an object"
+    );
+  }
+  const nameIssue = nameError(args.name);
+  if (nameIssue !== null) {
+    return nameIssue;
+  }
+  const name = args.name;
+  const specIssue = specNameError(args.spec, name);
+  if (specIssue !== null) {
+    return specIssue;
+  }
+
+  const directory = profileDirectory(env, name);
+  if (existsSync(directory)) {
+    return lifecycleFail(
+      "exists",
+      'profile "' + name + '" already exists'
+    );
+  }
+
+  let baseName: string | undefined;
+  let baseData: PlainRecord | null = null;
+  const notes: string[] = [];
+  if (args.base !== undefined) {
+    if (typeof args.base !== "string" || !isSafeProfileName(args.base)) {
+      return lifecycleFail(
+        "unknown_base",
+        "base profile " + JSON.stringify(args.base) + " does not exist"
+      );
+    }
+    const loaded = readRolesFile(env, args.base);
+    if (!loaded.ok) {
+      return lifecycleFail("unknown_base", loaded.message);
+    }
+    baseName = args.base;
+    baseData = loaded.data;
+  } else {
+    const implicit = env.activeName !== null ? env.activeName : "default";
+    const loaded = readRolesFile(env, implicit);
+    if (loaded.ok) {
+      baseName = implicit;
+      baseData = loaded.data;
+    } else {
+      notes.push(
+        'implicit base profile "' +
+          implicit +
+          '" has no readable roles.json; built from scratch'
+      );
+    }
+  }
+
+  const deps = buildDeps(env);
+  const built = buildArtifacts(
+    {
+      name,
+      spec: args.spec,
+      baseRolesData: baseData,
+      defaultAgent: env.defaultAgent,
+    },
+    deps
+  );
+  if (!built.ok) {
+    return lifecycleFail("invalid_spec", built.message);
+  }
+  if (nonAscii(built.rolesText)) {
+    return lifecycleFail(
+      "invalid_spec",
+      "generated roles.json text is not ASCII"
+    );
+  }
+  if (nonAscii(built.overlayText)) {
+    return lifecycleFail(
+      "invalid_spec",
+      "generated opencode.jsonc text is not ASCII"
+    );
+  }
+  if (nonAscii(built.profileText)) {
+    return lifecycleFail(
+      "invalid_spec",
+      "generated profile.json text is not ASCII"
+    );
+  }
+
+  const rolesFile = join(directory, "roles.json");
+  const overlayFile = join(directory, "opencode.jsonc");
+  const profileFile = join(directory, "profile.json");
+  const files = [rolesFile, overlayFile, profileFile];
+
+  try {
+    mkdirSync(directory, { recursive: true });
+    atomicWrite(rolesFile, built.rolesText);
+    atomicWrite(overlayFile, built.overlayText);
+    atomicWrite(profileFile, built.profileText);
+    const issue = verifyArtifacts(
+      directory,
+      name,
+      env.defaultAgent,
+      built,
+      deps
+    );
+    if (issue !== null) {
+      throw new Error(issue);
+    }
+  } catch (error) {
+    try {
+      rmSync(directory, { recursive: true, force: true });
+    } catch {
+      // best effort: only the directory this call created is removed
+    }
+    return lifecycleFail(
+      "write_failed",
+      'could not create profile "' + name + '": ' + errorText(error)
+    );
+  }
+
+  return {
+    ok: true,
+    action: "create",
+    name,
+    files,
+    notes,
+    roles: roleNames(built.rolesData),
+    defaultRole: built.defaultRole,
+    agentMap: built.agentMap,
+    escalation: built.escalation,
+    ...(baseName !== undefined ? { base: baseName } : {}),
+  };
+}
+
+export async function updateProfile(
+  args: { name: string; spec: ProfileSpec },
+  env: LifecycleEnv
+): Promise<LifecycleResult> {
+  if (!isRecord(args)) {
+    return lifecycleFail(
+      "invalid_spec",
+      "updateProfile arguments must be an object"
+    );
+  }
+  const nameIssue = nameError(args.name);
+  if (nameIssue !== null) {
+    return nameIssue;
+  }
+  const name = args.name;
+  const specIssue = specNameError(args.spec, name);
+  if (specIssue !== null) {
+    return specIssue;
+  }
+
+  const directory = profileDirectory(env, name);
+  if (!isDirectoryAt(directory)) {
+    return lifecycleFail(
+      "unknown_profile",
+      'unknown profile "' + name + '"'
+    );
+  }
+
+  const rolesFile = join(directory, "roles.json");
+  let baseData: PlainRecord | null = null;
+  if (existsSync(rolesFile)) {
+    const loaded = readRolesFile(env, name);
+    if (!loaded.ok) {
+      return lifecycleFail(
+        "invalid_spec",
+        loaded.message + "; cannot use it as the update base"
+      );
+    }
+    baseData = loaded.data;
+  }
+
+  const deps = buildDeps(env);
+  const built = buildArtifacts(
+    {
+      name,
+      spec: args.spec,
+      baseRolesData: baseData,
+      defaultAgent: env.defaultAgent,
+    },
+    deps
+  );
+  if (!built.ok) {
+    return lifecycleFail("invalid_spec", built.message);
+  }
+  if (nonAscii(built.rolesText)) {
+    return lifecycleFail(
+      "invalid_spec",
+      "generated roles.json text is not ASCII"
+    );
+  }
+  if (nonAscii(built.overlayText)) {
+    return lifecycleFail(
+      "invalid_spec",
+      "generated opencode.jsonc text is not ASCII"
+    );
+  }
+  if (nonAscii(built.profileText)) {
+    return lifecycleFail(
+      "invalid_spec",
+      "generated profile.json text is not ASCII"
+    );
+  }
+
+  const delta = deltaLines(baseData, built, env.defaultAgent);
+  const notes = [...built.notes];
+  if (env.activeName === name) {
+    notes.push(
+      "active profile: the change applies on the next switch or a same-name /profile set"
+    );
+  }
+
+  const overlayFile = join(directory, "opencode.jsonc");
+  const profileFile = join(directory, "profile.json");
+  const files = [rolesFile, overlayFile, profileFile];
+
+  let snapshotRoot: string;
+  try {
+    snapshotRoot = mkdtempSync(join(tmpdir(), "opencode-profile-snapshot-"));
+  } catch (error) {
+    return lifecycleFail(
+      "write_failed",
+      'could not snapshot profile "' + name + '": ' + errorText(error)
+    );
+  }
+  const snapshot = join(snapshotRoot, "profile");
+  try {
+    cpSync(directory, snapshot, { recursive: true });
+  } catch (error) {
+    try {
+      rmSync(snapshotRoot, { recursive: true, force: true });
+    } catch {
+      // best effort
+    }
+    return lifecycleFail(
+      "write_failed",
+      'could not snapshot profile "' + name + '": ' + errorText(error)
+    );
+  }
+
+  try {
+    atomicWrite(rolesFile, built.rolesText);
+    atomicWrite(overlayFile, built.overlayText);
+    atomicWrite(profileFile, built.profileText);
+    const issue = verifyArtifacts(
+      directory,
+      name,
+      env.defaultAgent,
+      built,
+      deps
+    );
+    if (issue !== null) {
+      throw new Error(issue);
+    }
+  } catch (error) {
+    const writeMessage = errorText(error);
+    try {
+      rmSync(directory, { recursive: true, force: true });
+      cpSync(snapshot, directory, { recursive: true });
+    } catch (rollbackError) {
+      return lifecycleFail(
+        "rollback_failed",
+        'could not update profile "' +
+          name +
+          '": ' +
+          writeMessage +
+          "; rollback failed: " +
+          errorText(rollbackError)
+      );
+    }
+    return lifecycleFail(
+      "write_failed",
+      'could not update profile "' + name + '": ' + writeMessage
+    );
+  } finally {
+    try {
+      rmSync(snapshotRoot, { recursive: true, force: true });
+    } catch {
+      // best effort
+    }
+  }
+
+  return {
+    ok: true,
+    action: "update",
+    name,
+    files,
+    notes,
+    delta,
+    roles: roleNames(built.rolesData),
+    defaultRole: built.defaultRole,
+    agentMap: built.agentMap,
+    escalation: built.escalation,
+  };
+}
+
+function countProfiles(profilesDir: string): number {
+  let entries: Array<{ name: string; isDirectory(): boolean }>;
+  try {
+    entries = readdirSync(profilesDir, { withFileTypes: true });
+  } catch {
+    return 0;
+  }
+  let count = 0;
+  for (const entry of entries) {
+    if (!entry.isDirectory()) {
+      continue;
+    }
+    if (isFileAt(join(profilesDir, entry.name, "profile.json"))) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+function staleReferences(
+  references: LifecycleEnv["references"],
+  name: string
+): string[] {
+  if (!isRecord(references)) {
+    return [];
+  }
+  const sources: string[] = [];
+  if (references.global === name) {
+    sources.push("global");
+  }
+  const locations = Array.isArray(references.locations)
+    ? references.locations
+    : [];
+  for (const location of locations) {
+    if (isRecord(location) && location.name === name) {
+      sources.push("location:" + String(location.directory));
+    }
+  }
+  return sources;
+}
+
+export async function removeProfile(
+  args: { name: string; confirm?: boolean; force?: boolean },
+  env: LifecycleEnv
+): Promise<LifecycleResult> {
+  if (!isRecord(args)) {
+    return lifecycleFail(
+      "invalid_spec",
+      "removeProfile arguments must be an object"
+    );
+  }
+  const nameIssue = nameError(args.name);
+  if (nameIssue !== null) {
+    return nameIssue;
+  }
+  const name = args.name;
+  if (name === "default") {
+    return lifecycleFail(
+      "protected",
+      'profile "default" is protected and cannot be removed'
+    );
+  }
+  if (args.confirm !== true) {
+    return lifecycleFail(
+      "not_confirmed",
+      'removing profile "' + name + '" requires confirm: true'
+    );
+  }
+
+  const directory = profileDirectory(env, name);
+  if (!isDirectoryAt(directory)) {
+    return lifecycleFail(
+      "unknown_profile",
+      'unknown profile "' + name + '"'
+    );
+  }
+  const hasProfileJson = isFileAt(join(directory, "profile.json"));
+  if (hasProfileJson && countProfiles(env.profilesDir) <= 1) {
+    return lifecycleFail(
+      "last_profile",
+      'profile "' + name + '" is the last profile with a profile.json'
+    );
+  }
+
+  const references = staleReferences(env.references, name);
+  if (references.length > 0 && args.force !== true) {
+    return lifecycleFail(
+      "referenced",
+      'profile "' +
+        name +
+        '" is still referenced by: ' +
+        references.join(", ") +
+        "; pass force: true to remove it anyway"
+    );
+  }
+
+  const files = ["roles.json", "opencode.jsonc", "profile.json"]
+    .map((file) => join(directory, file))
+    .filter((file) => isFileAt(file));
+  try {
+    rmSync(directory, { recursive: true, force: true });
+  } catch (error) {
+    return lifecycleFail(
+      "write_failed",
+      'could not remove profile "' + name + '": ' + errorText(error)
+    );
+  }
+
+  const notes =
+    references.length > 0
+      ? ["stale .active-profile reference(s) remain: " + references.join(", ")]
+      : [];
+  return {
+    ok: true,
+    action: "remove",
+    name,
+    files,
+    notes,
+    references,
+    roles: [],
   };
 }

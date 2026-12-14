@@ -76,12 +76,22 @@ export function findNativeTool(editor) {
   return null;
 }
 
-// Shallow copy without the wrapper-only "role" field. Native-only arguments
-// (agent, description, prompt, background, workdir, sessionID, task_id, and
-// any future field) pass through unchanged.
+// Shallow copy without the wrapper-only "role" field. The wrapper's prompt
+// object { text } is unwrapped to the native prompt string; every other
+// native-only argument (agent, description, background, workdir, sessionID,
+// task_id, and any future field) passes through unchanged.
 export function stripDelegateInput(input) {
   if (!input || typeof input !== "object" || Array.isArray(input)) return {};
   const copy = { ...input };
+  const prompt = copy.prompt;
+  if (
+    prompt &&
+    typeof prompt === "object" &&
+    !Array.isArray(prompt) &&
+    typeof prompt.text === "string"
+  ) {
+    copy.prompt = prompt.text;
+  }
   delete copy.role;
   return copy;
 }

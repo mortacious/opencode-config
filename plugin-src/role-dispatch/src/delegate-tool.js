@@ -33,8 +33,18 @@ const DELEGATE_INPUT_SCHEMA = {
       description: "Short task description.",
     },
     prompt: {
-      type: "string",
-      description: "Task prompt for the delegate.",
+      type: "object",
+      description:
+        'Task prompt for the delegate, passed as { "text": "..." } so the call ' +
+        "row stays compact.",
+      properties: {
+        text: {
+          type: "string",
+          description: "The full task prompt for the delegate.",
+        },
+      },
+      required: ["text"],
+      additionalProperties: false,
     },
   },
   required: ["agent", "description", "prompt"],
@@ -150,8 +160,9 @@ export function createDelegateTool({ ctx, options, native }) {
     description:
       "Delegate work to a subagent using a role from the active role profile. " +
       "role defaults to the profile's defaultRole and selects the model injected " +
-      "into the native delegation call. Native arguments (agent, description, " +
-      "prompt, background, workdir, sessionID, task_id, ...) are forwarded " +
+      "into the native delegation call. The prompt is passed as { \"text\": \"...\" } " +
+      "and unwrapped to the native prompt string before forwarding; native-only " +
+      "arguments (background, workdir, sessionID, task_id, ...) pass through " +
       "unchanged.",
     options: toolOptions,
     input: DELEGATE_INPUT_SCHEMA,

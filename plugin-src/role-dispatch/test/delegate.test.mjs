@@ -192,7 +192,7 @@ test("execute returns the native structured output", async () => {
   const { delegate } = await setup({ profilesDir, tools: [native.tool] });
 
   const result = await delegate.execute(
-    { agent: "worker", description: "do", prompt: "go" },
+    { agent: "worker", description: "do", prompt: { text: "go" } },
     { sessionID: "ses_1" },
   );
 
@@ -231,7 +231,7 @@ test("delegate resolves the profile from the session directory", async () => {
   });
 
   await delegate.execute(
-    { agent: "worker", description: "do", prompt: "go" },
+    { agent: "worker", description: "do", prompt: { text: "go" } },
     { sessionID: "ses_1" },
   );
   assert.equal(native.calls[0].input.model, "test/provider#variant");
@@ -243,7 +243,7 @@ test("delegate forwards to the preferred native tool", async () => {
   const task = makeNative("task");
   const { delegate } = await setup({ profilesDir, tools: [task.tool, subagent.tool] });
 
-  await delegate.execute({ agent: "worker", description: "do", prompt: "go" }, { sessionID: "ses_1" });
+  await delegate.execute({ agent: "worker", description: "do", prompt: { text: "go" } }, { sessionID: "ses_1" });
   assert.equal(subagent.calls.length, 1);
   assert.equal(task.calls.length, 0);
 });
@@ -254,7 +254,7 @@ test("delegate injects the default role model and merges metadata", async () => 
   const { delegate } = await setup({ profilesDir, tools: [native.tool] });
 
   const result = await delegate.execute(
-    { agent: "worker", description: "do", prompt: "go" },
+    { agent: "worker", description: "do", prompt: { text: "go" } },
     { sessionID: "ses_1" },
   );
 
@@ -277,7 +277,7 @@ test("explicit role selects that role's model", async () => {
   const { delegate } = await setup({ profilesDir, tools: [native.tool] });
 
   const result = await delegate.execute(
-    { role: "reviewer", agent: "worker", description: "do", prompt: "go" },
+    { role: "reviewer", agent: "worker", description: "do", prompt: { text: "go" } },
     {},
   );
   assert.equal(native.calls[0].input.model, "test/provider#review");
@@ -293,7 +293,7 @@ test("role is stripped while native-only fields pass through", async () => {
     role: "reviewer",
     agent: "worker",
     description: "do",
-    prompt: "go",
+    prompt: { text: "go" },
     background: true,
     workdir: "/tmp/elsewhere",
     sessionID: "ses_9",
@@ -303,6 +303,7 @@ test("role is stripped while native-only fields pass through", async () => {
 
   const sent = native.calls[0].input;
   assert.equal("role" in sent, false);
+  assert.equal(sent.prompt, "go");
   assert.equal(sent.background, true);
   assert.equal(sent.workdir, "/tmp/elsewhere");
   assert.equal(sent.sessionID, "ses_9");
@@ -317,7 +318,7 @@ test("unknown role lists role names only", async () => {
   const { delegate } = await setup({ profilesDir, tools: [native.tool] });
 
   await assert.rejects(
-    delegate.execute({ role: "ghost", agent: "worker", description: "do", prompt: "go" }, {}),
+    delegate.execute({ role: "ghost", agent: "worker", description: "do", prompt: { text: "go" } }, {}),
     (error) => {
       const message = error && error.message ? error.message : String(error);
       assert.match(message, /unknown role "ghost"/);
@@ -336,7 +337,7 @@ test("missing active profile reports the profile path", async () => {
   const { delegate } = await setup({ profilesDir, tools: [native.tool] });
 
   await assert.rejects(
-    delegate.execute({ agent: "worker", description: "do", prompt: "go" }, {}),
+    delegate.execute({ agent: "worker", description: "do", prompt: { text: "go" } }, {}),
     (error) => {
       const message = error && error.message ? error.message : String(error);
       assert.match(message, /cannot load the active role profile/);
@@ -361,7 +362,7 @@ test("invalid active profile reports the validation error", async () => {
   const { delegate } = await setup({ profilesDir, tools: [native.tool] });
 
   await assert.rejects(
-    delegate.execute({ agent: "worker", description: "do", prompt: "go" }, {}),
+    delegate.execute({ agent: "worker", description: "do", prompt: { text: "go" } }, {}),
     (error) => {
       const message = error && error.message ? error.message : String(error);
       assert.match(message, /cannot load the active role profile/);
@@ -381,7 +382,7 @@ test("native execute failure keeps its type and adds role and model", async () =
   const { delegate } = await setup({ profilesDir, tools: [native.tool] });
 
   await assert.rejects(
-    delegate.execute({ agent: "worker", description: "do", prompt: "go" }, {}),
+    delegate.execute({ agent: "worker", description: "do", prompt: { text: "go" } }, {}),
     (error) => {
       assert.equal(error instanceof NativeFailure, true);
       assert.match(error.message, /boom/);
@@ -407,7 +408,7 @@ test("missing native tool warns once and the delegate errors loudly", async () =
       1,
     );
     await assert.rejects(
-      delegate.execute({ agent: "worker", description: "do", prompt: "go" }, {}),
+      delegate.execute({ agent: "worker", description: "do", prompt: { text: "go" } }, {}),
       /native delegation tool/,
     );
   } finally {

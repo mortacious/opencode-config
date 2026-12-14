@@ -116,8 +116,8 @@ Launch each agent in a fresh session and measure first-request input per plan 1.
 3. Copy `.plans/next-roles-notebook.md` into the live `.plans/`; move the old live root logs (`main.md`, `main-archive.md`, `feature-*.md`, `vault-primary.md`) into `.plans/archive/<date>/`; nothing deleted (O21 decision: config repos only).
 4. In the LIVE tree, run `node scripts/validate-config.mjs` and `node scripts/roles-sync.mjs --check --all`. Note: check 9 fails between merge and archive because the live root logs `main.md` (10053 B) and `feature-advisor-bridge.md` (7645 B) exceed the 6144 B budget; step 3 archives them first.
 5. Preserve untracked state: `secrets/` symlink, `.venv`, `.venv-web`, `.venv-ddgs`, `.active-profile`, plugin `node_modules`, `service.json`, `lumo-tamer/` (all gitignored).
-6. Run `./install.sh` in the live config (no `--no-path-links`); it installs counsel/web/ddgs deps and refreshes `bin/opencode-profile` on PATH.
-7. User: switch with `opencode-profile switch <name>` or `/profile`; confirm roles sync and the model pins.
+6. Run `./install.sh` in the live config (no `--no-path-links`); it installs counsel/web/ddgs deps and symlinks `bin/opencode-progress` on PATH.
+7. User: switch with `/profile set <name>`; confirm roles sync and the model pins.
 8. Verify MCP command paths now resolve to the live config: `bin/mcp-web`, `bin/mcp-counsel`, and the `opencode.jsonc` entries hardcode `{env:HOME}/.config/opencode`; restart the server.
 9. User: post-merge smoke - fresh session shows the role table, `/counsel` exists, `websearch` is gone, and lab-notebook injection works in the pilot. The `/handoff` smoke item is skipped: the feature is deactivated 2026-12-13 (the command moved to `docs/deactivated/handoff.md` and the plugin registration is commented out), so `/handoff` and `handoff_start` are not expected. Invoke `/counsel` and confirm its MCP tools resolve; confirm the log shows `[notebook] context hook registered`.
 

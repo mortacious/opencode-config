@@ -33,7 +33,7 @@ Personal opencode configuration. Managed as a public git repo for deployment acr
 7. `install.sh` creates empty placeholder files in `secrets/` for the research-API keys. Paste each key into its file (just the key, no `var=` prefix or quotes): `secrets/semantic_scholar_api_key` (optional, https://www.semanticscholar.org/product/api) and `secrets/github_personal_access_token` (recommended, https://github.com/settings/tokens). No shell sourcing needed - opencode reads these files directly at startup.
 8. Export `NEURALWATT_API_KEY` in your shell (e.g. add to `~/.bashrc` or `~/.zshrc`).
 9. Start opencode. It will resolve `opencode-dcp@2.0.5` (listed in `opencode.jsonc`) on first run; the local plugin package `plugin-src/fusion-audit` is also listed there and its dependencies are installed by `./install.sh`.
-10. The local plugin package `plugin-src/profile-switcher` (also listed in `opencode.jsonc`) is installed by `./install.sh` and provides in-session profile switching: `/profile` in the TUI plus a `Profile:` sidebar indicator, hot-swapping agent models without a service restart. Profile state is per opencode window directory in `<CONFIG_DIR>/.active-profile` (format v1: an optional machine-wide `global\t<name>` fallback record plus one `location\t<absDir>\t<name>` record per directory; an explicit per-directory `default` overrides the global fallback; a legacy single-line file is read as the global record). The plugin resolves the active profile when opencode starts (launched `OPENCODE_CONFIG` overlay, then `OC_PROFILE`, then the directory's `location` record, then the last global record, then `default`) and applies it at runtime, so plain `opencode` launches under the directory's profile; for a role-managed profile it first regenerates the overlay from `roles.json` (an `OPENCODE_CONFIG` launch skips that: its overlay is already merged). `opencode-profile switch <name>` sets the CURRENT directory's profile; `opencode-profile switch --global <name>` writes the machine-wide fallback. Windows in different directories are fully independent, with separate profile records and no cross-window model migration; windows on the same directory share that directory's record and, within one shared service, converge with each other. A live switch rewrites the persisted models of the sessions the switching window currently has open as tabs (plus sessions created in that location afterward) - not the whole history - and only sessions whose model matches the previous profile target for their agent migrate: sessions manually moved to a different model are left alone, other sessions running at switch time pick up the new model once idle, and the session that invoked `/profile` is switched immediately even mid-turn (a refused switch is retried once that session goes idle).
+10. The local plugin package `plugin-src/profile-switcher` (also listed in `opencode.jsonc`) is installed by `./install.sh` and provides in-session profile switching: `/profile` in the TUI plus a `Profile:` sidebar indicator, hot-swapping agent models without a service restart. Profile state is per opencode window directory in `<CONFIG_DIR>/.active-profile` (format v1: an optional machine-wide `global\t<name>` fallback record plus one `location\t<absDir>\t<name>` record per directory; an explicit per-directory `default` overrides the global fallback; a legacy single-line file is read as the global record). The plugin resolves the active profile when opencode starts (launched `OPENCODE_CONFIG` overlay, then `OC_PROFILE`, then the directory's `location` record, then the last global record, then `default`) and applies it at runtime, so plain `opencode` launches under the directory's profile; for a role-managed profile it first regenerates the overlay from `roles.json` (an `OPENCODE_CONFIG` launch skips that: its overlay is already merged). `/profile set <name>` sets the CURRENT directory's profile (persisted in `.active-profile`) and applies it live; there is no separate profile CLI - management is the in-session `/profile` command and the agent-facing `profile` tool, and `/profile new | edit | rm` author, update, and remove profiles from a spec. The machine-wide `global` fallback record (format v1) is still honored when a directory has no record. Windows in different directories are fully independent, with separate profile records and no cross-window model migration; windows on the same directory share that directory's record and, within one shared service, converge with each other. A live switch rewrites the persisted models of the sessions the switching window currently has open as tabs (plus sessions created in that location afterward) - not the whole history - and only sessions whose model matches the previous profile target for their agent migrate: sessions manually moved to a different model are left alone, other sessions running at switch time pick up the new model once idle, and the session that invoked `/profile` is switched immediately even mid-turn (a refused switch is retried once that session goes idle).
 11. The local plugin package `plugin-src/subagent-view` restores the v1-style live subagent model/token sidebar section. Its dependencies are installed by `./install.sh`.
 12. The local plugin package `plugin-src/fusion-bootstrap` injects the Fusion skill reminder as an extra system part (primaries get the delegation-template nudge, children get the "task prompt is the full spec" reminder). Its dependencies are installed by `./install.sh`.
 13. The local plugin package `plugin-src/fusion-channel` provides the `report` tool (child -> parent notes/questions/blockers, written to a durable inbox log). It has no external dependencies; `./install.sh` installs it like the others.
@@ -139,11 +139,11 @@ See `REPO.md` for the authoritative layout map and `AGENTS.md` for the Fusion de
 
 ## Profiles
 
-A home-grown profile system lets you launch opencode under different model/config overlays. Each profile authors `profiles/<name>/roles.json`, which defines the role names, their models, one-line descriptions, a default role per agent, an ordered `escalation` ladder, and a `tools.deny` list of tool-id patterns; a profile may define different or additional roles. `scripts/roles-sync.mjs` expands it into a GENERATED `profiles/<name>/opencode.jsonc`. An empty role model marks that role unavailable in the profile rather than invalid: `cheap-local` ships its vision role unset because its local model has no vision support, and only an unmapped role may be empty. The shipped profiles map the hidden `compaction` agent to the `tiny` role; `default` pins that role to `opencode-go/deepseek-v4.1-flash#high`, and the base `opencode.jsonc` leaves compaction unset, so only an unconfigured profile compacts with the session model. The `role-dispatch` plugin resolves the profile per session directory with the same precedence and injects the generated `profile.json` role table; roles with an empty model are omitted from that table (the roles.json/overlay path still treats them as unavailable). The `profile-switcher` plugin applies the resolved profile's model subset at runtime, so no launcher is needed. Edit `roles.json`, never the generated overlay: a hand-edited `roles.json` is synced on the next `./install.sh` (which runs `scripts/roles-sync.mjs --all`), `opencode-profile add`, profile switch, or plain `opencode` launch (the profile-switcher plugin regenerates the resolved profile's overlay at setup; an `OPENCODE_CONFIG` launch skips that because its overlay is already merged). Profiles travel with the repo via `git pull`.
+A home-grown profile system lets you launch opencode under different model/config overlays. Each profile authors `profiles/<name>/roles.json`, which defines the role names, their models, one-line descriptions, a default role per agent, an ordered `escalation` ladder, and a `tools.deny` list of tool-id patterns; a profile may define different or additional roles. `scripts/roles-sync.mjs` expands it into a GENERATED `profiles/<name>/opencode.jsonc`. An empty role model marks that role unavailable in the profile rather than invalid: `cheap-local` ships its vision role unset because its local model has no vision support, and only an unmapped role may be empty. The shipped profiles map the hidden `compaction` agent to the `tiny` role; `default` pins that role to `opencode-go/deepseek-v4.1-flash#high`, and the base `opencode.jsonc` leaves compaction unset, so only an unconfigured profile compacts with the session model. The `role-dispatch` plugin resolves the profile per session directory with the same precedence and injects the generated `profile.json` role table; roles with an empty model are omitted from that table (the roles.json/overlay path still treats them as unavailable). The `profile-switcher` plugin applies the resolved profile's model subset at runtime, so no launcher is needed. Edit `roles.json`, never the generated overlay: a hand-edited `roles.json` is synced on the next `./install.sh` (which runs `scripts/roles-sync.mjs --all`), `/profile edit`, profile switch, or plain `opencode` launch (the profile-switcher plugin regenerates the resolved profile's overlay at setup; an `OPENCODE_CONFIG` launch skips that because its overlay is already merged). Creating or editing a profile in-session (`/profile new | edit`, or the agent's `profile` tool) writes the authored `roles.json` and regenerates both generated files in one step. Profiles travel with the repo via `git pull`.
 
 ### Install
 
-`./install.sh` symlinks `bin/opencode-profile` into `~/.local/bin/opencode-profile` (or `/usr/local/bin/opencode-profile` if that is writable) and removes an `oc` symlink left by an older install. Make sure `~/.local/bin` is on your PATH (add `export PATH="$HOME/.local/bin:$PATH"` to your shell rc if not). It also runs `scripts/roles-sync.mjs --all` to regenerate every role-managed overlay, and ensures `profiles/default/opencode.jsonc` exists; it is tracked and generated from `profiles/default/roles.json`, so a normal checkout already has it. `opencode-profile` only manages profiles - it never launches opencode.
+`./install.sh` does not install a profile CLI. Profile management lives inside opencode: `/profile` in the TUI (the `profile-switcher` plugin) for people and the `profile` tool for the agent; plain `opencode` still applies the active profile by itself. The script runs `scripts/roles-sync.mjs --all` to regenerate every role-managed overlay, and ensures `profiles/default/opencode.jsonc` exists; it is tracked and generated from `profiles/default/roles.json`, so a normal checkout already has it. It also symlinks `bin/opencode-progress` into `~/.local/bin/opencode-progress` (or `/usr/local/bin` if that is writable): make sure `~/.local/bin` is on your PATH (add `export PATH="$HOME/.local/bin:$PATH"` to your shell rc if not), otherwise the `progress` tool cannot find the wrapper.
 
 ### Use
 
@@ -155,29 +155,28 @@ opencode                          # uses .active-profile or 'default'
 ```
 `OC_PROFILE` is a launch-only override: it is never written to `.active-profile`.
 
-Set the default profile for this directory (persisted in `.active-profile`):
+Set the profile for this directory (persisted in `.active-profile` and applied live):
 ```
-opencode-profile switch cheap-local
+/profile set cheap-local
 ```
 
-List profiles:
+List profiles (the active one is marked for the current directory):
 ```
-opencode-profile list
+/profile list
 ```
 
 Print the effective profile for the current directory:
 ```
-opencode-profile current
+/profile current
 ```
 
-### Fork a profile (optionally swapping every model)
+### Create a profile
 
-Create a new cheap-local-style profile by cloning a role-managed profile and retargeting every role entry to one id (requires `jq`). The clone copies `roles.json`; the overlay is regenerated from it, so the clone stays role-managed:
+A profile is spec-driven: the spec carries the same `roles` object the profile authors in `roles.json` (role models and one-line descriptions, an optional agent -> role map, the `escalation` ladder, and `tools.deny`). `--base <profile>` inherits the base profile's agent map, escalation ladder, and tool denials for whatever the spec omits; roles are not inherited, so a spec can start from one role. The lifecycle writes the authored `roles.json` and regenerates `opencode.jsonc` and `profile.json` from it, so the new profile is role-managed from the start:
 ```
-opencode-profile add experimental --clone default --swap-model "<provider>/<model-id>"
+/profile new experimental --base default --spec /tmp/experimental.json
 ```
-
-For a role-managed profile `--swap-model` rewrites all role entries, so variants come from the new id. A legacy overlay without `roles.json` instead has every `agents.*.model` plus `small_model` rewritten and `variant` fields stripped (the new provider may not define any).
+The spec may also be passed as inline JSON instead of `--spec <path>`. To retarget an existing profile, point its role entries at the new ids and run `/profile edit <name> (<json>|--spec <path>)`; `--base` applies to creation only. Remove a profile with `/profile rm <name> --yes` (add `--force` when a `.active-profile` record still references it); `default` and the last remaining profile stay protected. The agent-facing `profile` tool exposes the same lifecycle (actions `create`, `update`, `remove`, the last requiring `confirm: true`).
 
 ### Install an external project-local bundle
 
@@ -190,9 +189,9 @@ For `agentic-vault` the result lands in `~/my-vault/.opencode/`.
 
 ### Adding a new model for cheap experiments
 
-If the model is not yet registered as a provider model in `opencode.jsonc`, add it under the relevant `provider.<name>.models` block first. Then edit the relevant `profiles/<name>/roles.json` role value (synced by the next `./install.sh`, `opencode-profile add`, or profile switch), or fork:
+If the model is not yet registered as a provider model in `opencode.jsonc`, add it under the relevant `provider.<name>.models` block first. Then edit the relevant `profiles/<name>/roles.json` role value (synced by the next `./install.sh`, `/profile edit`, or profile switch), or create a profile whose spec points the roles at the new id:
 ```
-opencode-profile add cheap-qwen --clone default --swap-model "<provider>/<model-id>"
+/profile new cheap-qwen --base default --spec /tmp/cheap-qwen.json
 OC_PROFILE=cheap-qwen opencode
 ```
 

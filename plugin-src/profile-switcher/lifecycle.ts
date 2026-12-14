@@ -1134,7 +1134,7 @@ export async function updateProfile(
 
   let snapshotRoot: string;
   try {
-    snapshotRoot = mkdtempSync(join(tmpdir(), "opencode-profile-snapshot-"));
+    snapshotRoot = mkdtempSync(join(tmpdir(), "profile-lifecycle-snapshot-"));
   } catch (error) {
     return lifecycleFail(
       "write_failed",

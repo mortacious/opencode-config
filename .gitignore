@@ -2,7 +2,6 @@ node_modules
 bun.lock
 .env
 bin/*
-!bin/opencode-profile
 !bin/mcp-counsel
 !bin/mcp-web
 .venv/

@@ -12,8 +12,9 @@
 //   4. invalid roles.json is rejected (missing/blank/multiline description, bad
 //      ref, unknown agent role, mapped role with no model, unknown agent key,
 //      bad escalation, bad tools.deny)
-//   5. retargeting every role re-pins every agent (the --swap-model roles
-//      rewrite + resync; opencode-profile performs the JSON edit itself with jq)
+//   5. retargeting every role re-pins every agent (a retarget rewrites the
+//      roles.json role entries and resyncs; the profile-switcher lifecycle
+//      performs that edit and regeneration atomically)
 //   6. custom role names are profile data and the file's own order is kept
 //   7. the restored guards: a mapped role needs a model, a description is one
 //      non-empty line, and every mapped agent is agents/<name>.md or internal

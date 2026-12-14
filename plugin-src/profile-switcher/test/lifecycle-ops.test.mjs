@@ -422,7 +422,7 @@ test("update rollback restores a profile byte-identically when profile.json cann
 
   const snapshots = () =>
     readdirSync(TMP_BASE)
-      .filter((name) => name.startsWith("opencode-profile-snapshot-"))
+      .filter((name) => name.startsWith("profile-lifecycle-snapshot-"))
       .sort();
   const beforeSnapshots = snapshots();
 

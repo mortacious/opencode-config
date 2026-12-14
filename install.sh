@@ -430,25 +430,12 @@ fi
 # --- opencode-progress (progress tool wrapper) ---
 # bin/opencode-progress is the wrapper the progress plugin's tool runs. It
 # lives in this repo (gitignored like the other bin/ artifacts); make it
-# executable and, below, symlink it onto PATH beside opencode-profile.
+# executable and, below, symlink it onto PATH.
 PROGRESS_SRC="$CONFIG_DIR/bin/opencode-progress"
 if [ ! -f "$PROGRESS_SRC" ]; then
   echo "WARNING: bin/opencode-progress missing at $PROGRESS_SRC - the progress tool is unavailable." >&2
 else
   chmod +x "$PROGRESS_SRC"
-fi
-
-# --- opencode-profile (profile management) ---
-# bin/opencode-profile lives in this repo; symlink it onto PATH so
-# 'opencode-profile' works from anywhere. It only manages profiles - the
-# profile is applied by launching plain opencode (profile-switcher plugin) or
-# one-off with OC_PROFILE=<name> opencode. Profiles live in ./profiles/
-# alongside opencode.jsonc and travel via git pull.
-PROFILE_SRC="$CONFIG_DIR/bin/opencode-profile"
-if [ ! -f "$PROFILE_SRC" ]; then
-  echo "WARNING: bin/opencode-profile missing at $PROFILE_SRC - profile management unavailable." >&2
-else
-  chmod +x "$PROFILE_SRC"
   if [ "$PATH_LINKS" = "1" ]; then
     # Prefer ~/.local/bin (common user PATH); fall back to /usr/local/bin if writable.
     for candidate in "$HOME/.local/bin" "/usr/local/bin"; do
@@ -461,19 +448,15 @@ else
           rm -f "$candidate/oc"
           echo "OK: removed stale 'oc' launcher symlink from $candidate."
         fi
-        ln -sf "$PROFILE_SRC" "$candidate/opencode-profile"
-        echo "OK: 'opencode-profile' symlinked into $candidate."
-        if [ -f "$PROGRESS_SRC" ]; then
-          ln -sf "$PROGRESS_SRC" "$candidate/opencode-progress"
-          echo "OK: 'opencode-progress' symlinked into $candidate."
-        fi
+        ln -sf "$PROGRESS_SRC" "$candidate/opencode-progress"
+        echo "OK: 'opencode-progress' symlinked into $candidate."
         break
       fi
     done
-    if [ ! -e "$HOME/.local/bin/opencode-profile" ] && [ ! -e "/usr/local/bin/opencode-profile" ]; then
-      echo "NOTE: no writable PATH dir found for 'opencode-profile' symlink." >&2
+    if [ ! -e "$HOME/.local/bin/opencode-progress" ] && [ ! -e "/usr/local/bin/opencode-progress" ]; then
+      echo "NOTE: no writable PATH dir found for 'opencode-progress' symlink." >&2
       echo "  Create ~/.local/bin (mkdir -p ~/.local/bin) and add it to PATH, then re-run." >&2
-      echo "  Or invoke directly: $PROFILE_SRC" >&2
+      echo "  Or invoke directly: $PROGRESS_SRC" >&2
     fi
   fi
 fi

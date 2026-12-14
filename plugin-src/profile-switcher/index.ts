@@ -30,9 +30,9 @@
 //     is applied. Skipped entirely when the active profile came from launch
 //     detection.
 //
-// State sharing: CONFIG_DIR/.active-profile is the SAME file
-// bin/opencode-profile reads and writes, so the management script and this
-// plugin stay in sync. Format v1 is a
+// State sharing: CONFIG_DIR/.active-profile is the SAME state file every
+// reader and writer uses (this plugin's RPC, the server /profile command, and
+// external /roles switches), so they stay in sync. Format v1 is a
 // tab-separated record set: an optional machine-wide "global" fallback record
 // plus one "location\t<absDir>\t<name>" record per directory. Each plugin
 // instance owns the record for its own directory, so two TUI windows in
@@ -133,13 +133,13 @@ const SERVICE = "profile-switcher";
 
 // CONFIG_DIR from import.meta.url: this file lives at
 // <CONFIG_DIR>/plugin-src/profile-switcher/index.ts, so ../.. is CONFIG_DIR -
-// the same "script dir -> parent" walk bin/opencode-profile does with
-// readlink -f.
+// the same script-dir -> parent resolution the shared active-profile helper
+// uses.
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url));
 const CONFIG_DIR = resolve(PLUGIN_DIR, "..", "..");
 
 const DEFAULT_PROFILES_DIR = join(CONFIG_DIR, "profiles");
-// Shared state file with bin/opencode-profile (its ACTIVE_FILE).
+// Shared active-profile state file (format v1).
 const ACTIVE_FILE = join(CONFIG_DIR, ".active-profile");
 
 const STATE_DIR = join(homedir(), ".local", "state", SERVICE);
@@ -1202,8 +1202,9 @@ export default Plugin.define({
       const global = parsed.global ?? legacyGlobal;
       // Degenerate environment: no location to key on. Write an EXPLICIT v1
       // machine-wide global record (not a bare tab-less name, which the parser
-      // would reinterpret as an implicit global) so bin/opencode-profile and
-      // every instance still read the new active profile through the same
+      // would reinterpret as an implicit global) so every reader (this
+      // plugin's instances, the server /profile command, and external /roles
+      // switches) still reads the new active profile through the same
       // atomic path.
       // Preserve the location records already parsed (from the fresh re-read
       // above) so this degenerate write cannot wipe other directories'

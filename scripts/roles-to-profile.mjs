@@ -89,9 +89,12 @@ function parseJsonc(text) {
   return JSON.parse(stripTrailingCommas(stripJsoncComments(text)));
 }
 
-function readDefaultAgent() {
+// The default agent named by opencode.jsonc at rootDir (default: this repo).
+// Returns "" when the file is missing, does not parse, or names no default,
+// so the caller reports the missing mapping.
+export function readDefaultAgent(rootDir = ROOT) {
   try {
-    const config = parseJsonc(fs.readFileSync(path.join(ROOT, "opencode.jsonc"), "utf8"));
+    const config = parseJsonc(fs.readFileSync(path.join(rootDir, "opencode.jsonc"), "utf8"));
     if (
       config &&
       typeof config.default_agent === "string" &&
@@ -202,6 +205,11 @@ export function convertProfile(name, data, defaultAgent, override) {
   return { profile: result.profile, notes };
 }
 
+// The on-disk profile.json text: 2-space JSON plus one trailing newline.
+export function renderProfileText(profile) {
+  return JSON.stringify(profile, null, 2) + "\n";
+}
+
 function main() {
   const argv = process.argv.slice(2);
   let check = false;
@@ -269,7 +277,7 @@ function main() {
     }
 
     const profileFile = path.join(ROOT, "profiles", name, "profile.json");
-    const text = JSON.stringify(converted.profile, null, 2) + "\n";
+    const text = renderProfileText(converted.profile);
     const existing = fs.existsSync(profileFile)
       ? fs.readFileSync(profileFile, "utf8")
       : null;

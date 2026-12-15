@@ -30,9 +30,9 @@
 //     is applied. Skipped entirely when the active profile came from launch
 //     detection.
 //
-// State sharing: CONFIG_DIR/.active-profile is the SAME file
-// bin/opencode-profile reads and writes, so the management script and this
-// plugin stay in sync. Format v1 is a
+// State sharing: CONFIG_DIR/.active-profile is the SAME state file every
+// reader and writer uses (this plugin's RPC, the server /profile command, and
+// external /roles switches), so they stay in sync. Format v1 is a
 // tab-separated record set: an optional machine-wide "global" fallback record
 // plus one "location\t<absDir>\t<name>" record per directory. Each plugin
 // instance owns the record for its own directory, so two TUI windows in
@@ -88,19 +88,30 @@ import {
   writeFileSync,
 } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
+import { dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 import { Model, Plugin } from "@opencode/plugin";
 
+import { parseActiveProfile } from "../shared/active-profile.js";
 import { readProfileFile, type ProfileModelEntry } from "./parse.js";
 import { resolveInstanceProfile } from "./active.js";
 import { syncLaunchRoleOverlay, syncProfileRoles } from "./roles.js";
 import {
   runProfileCommand,
+  type ParsedProfileSpec,
   type ProfileCommandDeps,
   type ProfileSwitchOutcome,
 } from "./command.js";
+import {
+  createProfile,
+  removeProfile,
+  updateProfile,
+  type LifecycleEnv,
+  type LifecycleResult,
+  type ProfileSpec,
+} from "./lifecycle.js";
+import { createProfileTool } from "./profile-tool.js";
 import { readRoleBundle, type RoleBundle } from "./roles-view.js";
 import {
   migrateInvokingSession,
@@ -122,13 +133,13 @@ const SERVICE = "profile-switcher";
 
 // CONFIG_DIR from import.meta.url: this file lives at
 // <CONFIG_DIR>/plugin-src/profile-switcher/index.ts, so ../.. is CONFIG_DIR -
-// the same "script dir -> parent" walk bin/opencode-profile does with
-// readlink -f.
+// the same script-dir -> parent resolution the shared active-profile helper
+// uses.
 const PLUGIN_DIR = dirname(fileURLToPath(import.meta.url));
 const CONFIG_DIR = resolve(PLUGIN_DIR, "..", "..");
 
 const DEFAULT_PROFILES_DIR = join(CONFIG_DIR, "profiles");
-// Shared state file with bin/opencode-profile (its ACTIVE_FILE).
+// Shared active-profile state file (format v1).
 const ACTIVE_FILE = join(CONFIG_DIR, ".active-profile");
 
 const STATE_DIR = join(homedir(), ".local", "state", SERVICE);
@@ -847,6 +858,7 @@ export default Plugin.define({
     let emitChanged: ((active: string) => Promise<void>) | undefined;
     let disposeRpc: (() => Promise<void>) | undefined;
     let disposeCommand: (() => Promise<void>) | undefined;
+    let disposeTool: (() => Promise<void>) | undefined;
     let reevalTimer: ReturnType<typeof setTimeout> | undefined;
     let settleTimer: ReturnType<typeof setTimeout> | undefined;
     // One-shot idle retries for the /profile-invoking session (a server
@@ -1190,8 +1202,9 @@ export default Plugin.define({
       const global = parsed.global ?? legacyGlobal;
       // Degenerate environment: no location to key on. Write an EXPLICIT v1
       // machine-wide global record (not a bare tab-less name, which the parser
-      // would reinterpret as an implicit global) so bin/opencode-profile and
-      // every instance still read the new active profile through the same
+      // would reinterpret as an implicit global) so every reader (this
+      // plugin's instances, the server /profile command, and external /roles
+      // switches) still reads the new active profile through the same
       // atomic path.
       // Preserve the location records already parsed (from the fresh re-read
       // above) so this degenerate write cannot wipe other directories'
@@ -1865,6 +1878,212 @@ export default Plugin.define({
     };
     disposeRpc = () => rpcRegistration.dispose();
 
+    // ---- profile lifecycle (create / update / remove) -------------------
+    // The lifecycle engine is local (lifecycle.ts), but the roles validator
+    // and converters live in scripts/ and are dynamically imported once (the
+    // same configDir-relative path pattern roles.ts uses) so plugin load stays
+    // cheap. The whole operation - env build and spec read included - is
+    // wrapped so an unexpected throw becomes a one-line write_failed result
+    // instead of escaping the command handler.
+    type ScriptModules = {
+      rolesSync: LifecycleEnv["rolesSync"] & {
+        loadAgentNames: (rootDir: string) => string[];
+        readBaseConfig: (rootDir: string) => unknown;
+        providerIds: (config: unknown) => Set<string>;
+        declaredVariants: (
+          config: unknown
+        ) => Map<string, Map<string, Set<string>>>;
+      };
+      rolesToProfile: LifecycleEnv["rolesToProfile"] & {
+        readDefaultAgent: (rootDir: string) => string;
+      };
+    };
+    let scriptModules: ScriptModules | undefined;
+
+    async function loadScriptModules(): Promise<ScriptModules> {
+      if (scriptModules !== undefined) return scriptModules;
+      try {
+        const scriptsDir = join(CONFIG_DIR, "scripts");
+        const [rolesSync, rolesToProfile] = await Promise.all([
+          import(pathToFileURL(join(scriptsDir, "roles-sync.mjs")).href),
+          import(pathToFileURL(join(scriptsDir, "roles-to-profile.mjs")).href),
+        ]);
+        scriptModules = {
+          rolesSync: rolesSync as unknown as ScriptModules["rolesSync"],
+          rolesToProfile:
+            rolesToProfile as unknown as ScriptModules["rolesToProfile"],
+        };
+      } catch (err) {
+        log("warn", "profile lifecycle scripts unavailable", {
+          error: errorText(err),
+        });
+        throw err;
+      }
+      return scriptModules;
+    }
+
+    // Build the lifecycle environment for ONE command. Every field is a read:
+    // the config catalog (agents, providers, variants), the config's default
+    // agent, the freshly resolved active profile, and the .active-profile
+    // references parsed with the shared parser (global record + location
+    // records). The active name only feeds the implicit create base; nothing
+    // here writes the state file or applies a profile.
+    async function buildLifecycleEnv(): Promise<LifecycleEnv> {
+      const modules = await loadScriptModules();
+      const config = modules.rolesSync.readBaseConfig(CONFIG_DIR);
+      refreshActiveName();
+      return {
+        configDir: CONFIG_DIR,
+        profilesDir,
+        defaultAgent: modules.rolesToProfile.readDefaultAgent(CONFIG_DIR),
+        agentNames: new Set(modules.rolesSync.loadAgentNames(CONFIG_DIR)),
+        providerIds: modules.rolesSync.providerIds(config),
+        variants: modules.rolesSync.declaredVariants(config),
+        rolesSync: modules.rolesSync,
+        rolesToProfile: modules.rolesToProfile,
+        activeName,
+        references: parseActiveProfile(CONFIG_DIR),
+      };
+    }
+
+    // Resolve a parsed spec to the authored object. Inline specs are already
+    // objects; a --spec path is read here - absolute as-is, relative against
+    // the invoking session's directory (the server Context location), or
+    // CONFIG_DIR when the context exposes no location. A read failure, bad
+    // JSON, or a non-object document is an invalid_spec result, never a throw.
+    function resolveLifecycleSpec(
+      spec: ParsedProfileSpec
+    ): { ok: true; value: ProfileSpec } | { ok: false; message: string } {
+      if (spec.source === "inline") {
+        return { ok: true, value: spec.value as ProfileSpec };
+      }
+      const locationDirectory = ctx.location?.directory;
+      const baseDirectory =
+        typeof locationDirectory === "string" && locationDirectory
+          ? locationDirectory
+          : CONFIG_DIR;
+      const file = isAbsolute(spec.path)
+        ? spec.path
+        : resolve(baseDirectory, spec.path);
+      let text: string;
+      try {
+        text = readFileSync(file, "utf8");
+      } catch (err) {
+        return {
+          ok: false,
+          message: 'cannot read spec "' + file + '": ' + errorText(err),
+        };
+      }
+      let value: unknown;
+      try {
+        value = JSON.parse(text);
+      } catch (err) {
+        return {
+          ok: false,
+          message:
+            'spec "' + file + '" is not valid JSON: ' + errorText(err),
+        };
+      }
+      if (typeof value !== "object" || value === null || Array.isArray(value)) {
+        return {
+          ok: false,
+          message: 'spec "' + file + '" must contain a JSON object',
+        };
+      }
+      return { ok: true, value: value as ProfileSpec };
+    }
+
+    // The command's lifecycle dependency. create/update/remove persist under
+    // the profiles directory only: they never switch the active profile,
+    // never write .active-profile, and never throw. Every failure - a bad
+    // --spec file, a rejected spec, or an unexpected runtime error - becomes a
+    // LifecycleResult the command renders as one `profile:` line.
+    async function runLifecycle(
+      parsed:
+        | { action: "new"; name: string; base?: string; spec: ParsedProfileSpec }
+        | { action: "edit"; name: string; spec: ParsedProfileSpec }
+        | { action: "rm"; name: string; force: boolean }
+    ): Promise<LifecycleResult> {
+      try {
+        const env = await buildLifecycleEnv();
+        if (parsed.action === "rm") {
+          return await removeProfile(
+            { name: parsed.name, confirm: true, force: parsed.force },
+            env
+          );
+        }
+        const resolved = resolveLifecycleSpec(parsed.spec);
+        if (!resolved.ok) {
+          return {
+            ok: false,
+            code: "invalid_spec",
+            message: resolved.message,
+          };
+        }
+        if (parsed.action === "new") {
+          return await createProfile(
+            {
+              name: parsed.name,
+              spec: resolved.value,
+              ...(parsed.base !== undefined ? { base: parsed.base } : {}),
+            },
+            env
+          );
+        }
+        return await updateProfile(
+          { name: parsed.name, spec: resolved.value },
+          env
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          code: "write_failed",
+          message: errorText(err).replace(/\s+/g, " ").trim(),
+        };
+      }
+    }
+
+    // ---- model-facing profile tool -------------------------------------
+    // Thin adapter over the lifecycle operations above. The tool is gated by
+    // the host permission action "profile"; registration is guarded so a
+    // host without the tool domain keeps the command path working, and the
+    // transform re-checks editor.get("profile") so a replay never adds a
+    // duplicate. Every call builds a fresh lifecycle env; no action switches
+    // the active profile or writes .active-profile.
+    if (ctx.tool && typeof ctx.tool.transform === "function") {
+      try {
+        const toolRegistration = await ctx.tool.transform((editor) => {
+          const existing =
+            typeof editor.get === "function"
+              ? editor.get("profile")
+              : undefined;
+          if (existing) return;
+          editor.add(
+            createProfileTool({
+              buildEnv: buildLifecycleEnv,
+              lifecycle: {
+                create: createProfile,
+                update: updateProfile,
+                remove: removeProfile,
+              },
+            })
+          );
+        });
+        if (toolRegistration) {
+          disposeTool = () => toolRegistration.dispose();
+        }
+      } catch (err) {
+        log("warn", "profile tool registration failed", {
+          error: errorText(err),
+        });
+      }
+    } else {
+      log(
+        "warn",
+        "profile tool registration unavailable; profile tool disabled"
+      );
+    }
+
     // ---- server /profile command ---------------------------------------
     // The TUI keymap command id "profile-switcher.switch" owns the interactive
     // slash again (`slash: { name: "profile", arguments: true }` in tui.tsx)
@@ -1876,6 +2095,7 @@ export default Plugin.define({
       list: listProfiles,
       current: currentProfile,
       switchProfile,
+      lifecycle: runLifecycle,
     };
     if (ctx.command && typeof ctx.command.transform === "function") {
       try {
@@ -2162,6 +2382,16 @@ export default Plugin.define({
           });
         }
         disposeCommand = undefined;
+      }
+      if (disposeTool) {
+        try {
+          await disposeTool();
+        } catch (err) {
+          log("warn", "failed to dispose profile tool", {
+            error: errorText(err),
+          });
+        }
+        disposeTool = undefined;
       }
       log("info", "cleanup: plugin unloaded", { active: activeName });
     };

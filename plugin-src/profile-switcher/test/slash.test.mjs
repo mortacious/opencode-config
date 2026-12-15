@@ -52,6 +52,25 @@ test("list and current forward to the server-owned command", () => {
   });
 });
 
+test("lone lifecycle verbs forward so the server answers with its usage", () => {
+  for (const verb of ["new", "edit", "rm"]) {
+    assert.deepEqual(routeProfileSlash(verb), {
+      action: "forward",
+      text: verb,
+    });
+    assert.deepEqual(routeProfileSlash("/profile " + verb), {
+      action: "forward",
+      text: verb,
+    });
+  }
+  // The explicit form still switches to a profile that happens to be named
+  // like a lifecycle verb.
+  assert.deepEqual(routeProfileSlash("set new"), {
+    action: "switch",
+    name: "new",
+  });
+});
+
 test("malformed text forwards so the server answers with its usage line", () => {
   assert.deepEqual(routeProfileSlash("set"), {
     action: "forward",

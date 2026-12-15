@@ -342,6 +342,66 @@ export function stripJsonc(text) {
   return out;
 }
 
+// ---------------------------------------------------------------------------
+// Base config (opencode.jsonc) catalog: providers and declared variants
+// ---------------------------------------------------------------------------
+
+// Auth-only providers resolve from opencode's auth store rather than a config
+// block, so they have no "providers" entry but are still real pin targets.
+// Kept in step with scripts/validate-config.mjs so consumers and the
+// validator agree on which provider ids are configured.
+const AUTH_ONLY_PROVIDERS = new Set(['claude-agent']);
+
+// Parse opencode.jsonc at rootDir (default: this repo) with the same JSONC
+// handling this script uses for overlays: comments stripped. Throws when the
+// file is missing or does not parse.
+export function readBaseConfig(rootDir = DEFAULT_ROOT) {
+  const file = path.join(rootDir, 'opencode.jsonc');
+  return JSON.parse(stripJsonc(fs.readFileSync(file, 'utf8')));
+}
+
+// Provider ids declared by the config. opencode v2 renamed the block to
+// "providers"; accept the singular spelling too so both layouts are read.
+export function providerIds(config) {
+  const ids = new Set(AUTH_ONLY_PROVIDERS);
+  if (!config || typeof config !== 'object') return ids;
+  for (const key of ['provider', 'providers']) {
+    const block = config[key];
+    if (!block || typeof block !== 'object' || Array.isArray(block)) continue;
+    for (const id of Object.keys(block)) ids.add(id);
+  }
+  return ids;
+}
+
+// Declared variant ids per provider/model, but only where the config declares
+// a variants array for that model (shape: [{ id, settings|body }] or bare
+// strings). A model with no variants array is not variant-constrained here.
+// Returns Map<provider, Map<model, Set<variantId>>>.
+export function declaredVariants(config) {
+  const out = new Map();
+  if (!config || typeof config !== 'object') return out;
+  for (const key of ['provider', 'providers']) {
+    const block = config[key];
+    if (!block || typeof block !== 'object' || Array.isArray(block)) continue;
+    for (const [provider, providerCfg] of Object.entries(block)) {
+      if (!providerCfg || typeof providerCfg !== 'object' || Array.isArray(providerCfg)) continue;
+      const models = providerCfg.models;
+      if (!models || typeof models !== 'object' || Array.isArray(models)) continue;
+      for (const [model, modelCfg] of Object.entries(models)) {
+        if (!modelCfg || typeof modelCfg !== 'object' || !Array.isArray(modelCfg.variants)) continue;
+        const ids = new Set();
+        for (const entry of modelCfg.variants) {
+          if (typeof entry === 'string') ids.add(entry);
+          else if (entry && typeof entry === 'object' && typeof entry.id === 'string') ids.add(entry.id);
+        }
+        if (!out.has(provider)) out.set(provider, new Map());
+        out.get(provider).set(model, ids);
+      }
+    }
+  }
+  return out;
+}
+
 // Drift lines between an expansion and a parsed overlay config. Empty = match.
 export function diffOverlay(expansion, config) {
   if (!config || typeof config !== 'object' || Array.isArray(config)) {

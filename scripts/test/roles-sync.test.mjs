@@ -12,8 +12,9 @@
 //   4. invalid roles.json is rejected (missing/blank/multiline description, bad
 //      ref, unknown agent role, mapped role with no model, unknown agent key,
 //      bad escalation, bad tools.deny)
-//   5. retargeting every role re-pins every agent (the --swap-model roles
-//      rewrite + resync; opencode-profile performs the JSON edit itself with jq)
+//   5. retargeting every role re-pins every agent (a retarget rewrites the
+//      roles.json role entries and resyncs; the profile-switcher lifecycle
+//      performs that edit and regeneration atomically)
 //   6. custom role names are profile data and the file's own order is kept
 //   7. the restored guards: a mapped role needs a model, a description is one
 //      non-empty line, and every mapped agent is agents/<name>.md or internal
@@ -28,7 +29,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { GENERATED_HEADER } from "../../scripts/roles-sync.mjs";
+import {
+  GENERATED_HEADER,
+  buildExpansion,
+  declaredVariants,
+  providerIds,
+  readBaseConfig,
+  renderOverlay,
+} from "../../scripts/roles-sync.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(HERE, "..", "..");
@@ -405,4 +413,101 @@ test("the internal agents title and compaction map without an agents/<name>.md",
   assert.deepEqual(Object.keys(config.agents).sort(), ["compaction", "title"]);
   assert.equal(existsSync(path.join(root, "agents", "title.md")), false);
   assert.equal(existsSync(path.join(root, "agents", "compaction.md")), false);
+});
+
+// ---------------------------------------------------------------------------
+// Exported helpers the plugin consumes (single implementation: the CLI paths
+// above and these exports share the same code).
+// ---------------------------------------------------------------------------
+
+test("renderOverlay is the single renderer syncProfile writes", () => {
+  const root = makeRoot();
+  const synced = run(root, ["--profile", "demo"]);
+  assert.equal(synced.status, 0, synced.stderr);
+  const rendered = renderOverlay(buildExpansion(ROLES));
+  assert.equal(readOverlay(root).text, rendered, "syncProfile wrote the exported renderer's text");
+  assert.equal(rendered.split("\n")[0], GENERATED_HEADER);
+  assert.ok(rendered.endsWith("\n"), "rendered overlay ends with a newline");
+  assert.match(rendered, /^ {2}"agents": \{$/m);
+  assert.match(rendered, /^ {4}"orchestrator": \{ "model": "test-provider\/alpha-model#max" \},$/m);
+});
+
+test("readBaseConfig parses JSONC opencode.jsonc at a root", () => {
+  const root = mkdtempSync(path.join(TMP_BASE, "roles-sync-base-"));
+  roots.push(root);
+  writeFileSync(
+    path.join(root, "opencode.jsonc"),
+    [
+      "// base config header",
+      "{",
+      '  "$schema": "https://opencode.ai/config.json",',
+      '  "default_agent": "orchestrator", // inline comment',
+      "  /* block comment */",
+      '  "providers": {',
+      '    "test-provider": {',
+      '      "models": {',
+      '        "alpha-model": { "variants": [{ "id": "max" }, { "id": "fast" }] },',
+      '        "beta-model": { "name": "Beta" }',
+      "      }",
+      "    }",
+      "  }",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  const config = readBaseConfig(root);
+  assert.equal(config.default_agent, "orchestrator");
+  assert.equal(config.$schema, "https://opencode.ai/config.json");
+  assert.deepEqual(Object.keys(config.providers), ["test-provider"]);
+  assert.throws(() => readBaseConfig(path.join(root, "missing")), /ENOENT/);
+});
+
+test("providerIds reads providers, the singular provider block, and auth-only ids", () => {
+  const config = {
+    provider: { "legacy-provider": { models: {} } },
+    providers: {
+      "test-provider": { models: {} },
+      "auth-provider": {},
+    },
+  };
+  assert.deepEqual([...providerIds(config)].sort(), [
+    "auth-provider",
+    "claude-agent",
+    "legacy-provider",
+    "test-provider",
+  ]);
+  // Auth-only providers have no config block but are still real pin targets.
+  assert.deepEqual([...providerIds(null)], ["claude-agent"]);
+  assert.deepEqual([...providerIds({ providers: [] })], ["claude-agent"]);
+});
+
+test("declaredVariants maps provider -> model -> declared variant ids", () => {
+  const config = {
+    providers: {
+      "test-provider": {
+        models: {
+          "alpha-model": { variants: [{ id: "max", body: {} }, "fast"] },
+          "beta-model": { name: "no variants array" },
+          "gamma-model": { variants: [{ id: "xhigh" }] },
+        },
+      },
+      "auth-provider": {},
+    },
+  };
+  const variants = declaredVariants(config);
+  assert.deepEqual([...variants.keys()], ["test-provider"]);
+  const models = variants.get("test-provider");
+  assert.deepEqual([...models.keys()], ["alpha-model", "gamma-model"]);
+  assert.deepEqual([...models.get("alpha-model")], ["max", "fast"]);
+  assert.deepEqual([...models.get("gamma-model")], ["xhigh"]);
+  assert.equal(models.has("beta-model"), false, "a model with no variants array is unconstrained");
+  assert.deepEqual([...declaredVariants(null).keys()], []);
+});
+
+test("readBaseConfig and the catalog helpers read this repo's base config", () => {
+  const config = readBaseConfig();
+  assert.equal(typeof config, "object");
+  assert.equal(config.default_agent, "orchestrator");
+  assert.ok(providerIds(config).has("opencode-go"));
+  assert.ok(declaredVariants(config).get("opencode-go").get("deepseek-v4.1-flash").has("max"));
 });

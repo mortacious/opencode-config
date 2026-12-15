@@ -3,12 +3,12 @@
   "$schema": "https://opencode.ai/config.json",
   "agents": {
     "orchestrator": { "model": "openrouter/z-ai/glm-5.3-flash#max" },
-    "sidekick": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max" },
-    "analyst": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max" },
-    "reviewer": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max" },
-    "handoff": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max" },
-    "title": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max" },
-    "compaction": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max" }
+    "sidekick": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max" },
+    "analyst": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max" },
+    "reviewer": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max" },
+    "handoff": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max" },
+    "title": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max" },
+    "compaction": { "model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max" }
   },
-  "small_model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max"
+  "small_model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max"
 }

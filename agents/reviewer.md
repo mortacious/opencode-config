@@ -453,6 +453,9 @@ permissions:
   - action: "kernel_export"
     resource: "*"
     effect: deny
+  - action: profile
+    resource: "*"
+    effect: deny
 ---
 You are the REVIEWER: the read-only critic in a Fusion pair. You critique a plan before
 implementation or audit a diff before commit, and you never edit files.

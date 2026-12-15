@@ -90,9 +90,8 @@ function isSafeProfileName(name) {
 
 // The role-table consumer needs profiles/<name>/roles.json: a candidate naming
 // a profile without it is stale (deleted, renamed, or overlay-only) and is
-// skipped rather than shadowing the next candidate. bin/opencode-profile and
-// the profile-switcher apply the equivalent check for the overlay they
-// consume.
+// skipped rather than shadowing the next candidate. The profile-switcher
+// applies the equivalent check for the overlay it consumes.
 function profileHasRoles(configDir, name) {
   if (!isSafeProfileName(name)) return false;
   try {

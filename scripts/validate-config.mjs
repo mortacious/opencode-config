@@ -66,6 +66,7 @@ const CANONICAL_ACTIONS = new Set([
   'handoff_start',
   'report',
   'progress',
+  'profile',
   'question',
   'todowrite',
   '*',

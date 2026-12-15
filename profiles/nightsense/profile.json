@@ -16,15 +16,15 @@
     },
     "task": {
       "description": "default worker: implementation, per-task review, research synthesis, experiments",
-      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max"
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max"
     },
     "smol": {
       "description": "fast mechanical work: single-file edits, lint fixes, boilerplate, quick lookups",
-      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max"
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max"
     },
     "commit": {
       "description": "commit and push execution, commit messages",
-      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max"
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max"
     },
     "vision": {
       "description": "image, screenshot, diagram and visual PDF inspection; requires a vision-capable model",
@@ -32,7 +32,7 @@
     },
     "tiny": {
       "description": "session titles and compaction summaries",
-      "model": "openrouter/deepseek/deepseek-v4.1-flash-1017#max"
+      "model": "openrouter/deepseek/deepseek-v4.1-flash-1214#max"
     }
   },
   "defaultRole": "default",

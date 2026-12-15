@@ -175,13 +175,35 @@ function truncateKeepingVariant(label: string, max: number): string {
 }
 
 export interface RoleRowView {
+  // Stable row identity: the untruncated role name (or agent name for a
+  // fallback row).
+  key: string;
   // Label after the "- " bullet, truncated so the whole row fits.
   role: string;
   // Model segment placed after the two-space gap, already truncated.
   model: string;
+  // Full model reference (provider included), untruncated, with the
+  // unavailable fallback for an empty model.
+  fullModel: string;
+  // fullModel wrapped into two-space-indented lines, each at most
+  // usableWidth(width) columns; stripping the leading two spaces and joining
+  // gives back fullModel.
+  fullModelLines: string[];
   // Second line content without its two-space indent; absent when the width
   // is too narrow or the role authors no description.
   description?: string;
+}
+
+// Split fullModel into two-space-indented lines no wider than the usable
+// width. Line breaks are plain slices so joining the stripped lines
+// reconstructs the model ref verbatim.
+function wrapFullModel(fullModel: string, width: number): string[] {
+  const contentWidth = Math.max(1, usableWidth(width) - 2);
+  const lines: string[] = [];
+  for (let i = 0; i < fullModel.length; i += contentWidth) {
+    lines.push("  " + fullModel.slice(i, i + contentWidth));
+  }
+  return lines;
 }
 
 // Build one "- <role>  <model>" row (and its optional description) for a
@@ -195,8 +217,9 @@ export function roleRowView(
 ): RoleRowView {
   const usable = usableWidth(width);
   const role = truncate(entry.role, Math.max(0, usable - 4));
+  const fullModel = roleModelText(entry.model);
   const model = truncateKeepingVariant(
-    shortModelLabel(roleModelText(entry.model)),
+    shortModelLabel(fullModel),
     Math.max(0, usable - 2 - role.length - 2)
   );
   const description =
@@ -204,8 +227,11 @@ export function roleRowView(
       ? truncate(entry.description, Math.max(0, usable - 2))
       : undefined;
   return {
+    key: entry.role,
     role,
     model,
+    fullModel,
+    fullModelLines: wrapFullModel(fullModel, width),
     ...(description !== undefined ? { description } : {}),
   };
 }

@@ -694,6 +694,9 @@ export default Plugin.define({
     // line per agent group ("<agents>: <role>"). A profile that authors no
     // readable role table falls back to one "<agent>  <model>" row per agent.
     // Every line is truncated to the measured width by the row builder.
+    // Clicking a role row toggles an expanded view that shows the full model
+    // reference (provider included) wrapped to the sidebar width; clicking the
+    // expanded row collapses it again.
     // Storage key "sidebar", default collapsed, durable. With no known roles
     // or agents it degrades to the original static "Profile: <active>" line.
     function ProfileSection() {
@@ -704,6 +707,23 @@ export default Plugin.define({
       // updated by the root box's onSizeChange and seeded once from the ref on
       // mount. 37 (the v2.3.2 slot width) until the first real measurement.
       const [width, setWidth] = createSignal(SIDEBAR_WIDTH_FALLBACK);
+      // Per-row expanded state keyed by the row's stable key: clicking a role
+      // row reveals its full model reference, clicking again collapses it.
+      const [expandedRows, setExpandedRows] = createSignal<
+        Record<string, boolean>
+      >({});
+      function toggleRow(key: string): void {
+        try {
+          setExpandedRows((prev) => {
+            const next: Record<string, boolean> = { ...prev };
+            if (next[key]) delete next[key];
+            else next[key] = true;
+            return next;
+          });
+        } catch {
+          // toggle is best-effort: never break the sidebar
+        }
+      }
       let rootBox: BoxRenderable | undefined;
       onMount(() => {
         // The layout is resolved by mount time; onSizeChange covers later
@@ -776,7 +796,12 @@ export default Plugin.define({
             <Show when={view.open}>
               <For each={table().rows}>
                 {(row) => (
-                  <box flexDirection="column">
+                  <box
+                    flexDirection="column"
+                    onMouseDown={() => {
+                      toggleRow(row.key);
+                    }}
+                  >
                     <box flexDirection="row">
                       <text
                         fg={context.theme.text.muted}
@@ -800,6 +825,19 @@ export default Plugin.define({
                         {"  " + row.model}
                       </text>
                     </box>
+                    <Show when={expandedRows()[row.key]}>
+                      <For each={row.fullModelLines}>
+                        {(line) => (
+                          <text
+                            fg={context.theme.text.muted}
+                            wrapMode="none"
+                            truncate
+                          >
+                            {line}
+                          </text>
+                        )}
+                      </For>
+                    </Show>
                     <Show when={row.description !== undefined}>
                       <text
                         fg={context.theme.text.muted}

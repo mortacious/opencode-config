@@ -535,3 +535,68 @@ test("a narrow width truncates a long agent-group line", () => {
   );
   assert.ok(lines[0].endsWith("..."));
 });
+
+test("role rows expose the full model ref while the inline model stays truncated", () => {
+  const roleName = "task";
+  const model = "openrouter/deepseek/deepseek-v4.1-flash-1017#max";
+  const row = roleRowView({ role: roleName, model }, 37);
+  assert.equal(row.key, roleName);
+  assert.equal(row.fullModel, model);
+  assert.ok(row.model.length < model.length);
+  assert.ok(!row.model.includes("openrouter/"));
+  const line = "- " + row.role + "  " + row.model;
+  assert.ok(line.length <= usableWidth(37), line);
+
+  // The key stays untruncated even when the visible label is shortened.
+  const longRole = "a-very-long-role-name-that-needs-truncation";
+  const longRow = roleRowView({ role: longRole, model }, 20);
+  assert.equal(longRow.key, longRole);
+  assert.notEqual(longRow.role, longRole);
+});
+
+test("full model continuation lines fit the usable width and reconstruct the ref", () => {
+  const model = "openrouter/deepseek/deepseek-v4.1-flash-1017#max";
+  for (const width of [8, 20, 37, 60]) {
+    const row = roleRowView({ role: "task", model }, width);
+    assert.ok(row.fullModelLines.length >= 1);
+    for (const line of row.fullModelLines) {
+      assert.ok(line.startsWith("  "), line);
+      assert.ok(
+        line.length <= usableWidth(width),
+        width + ": " + line
+      );
+    }
+    assert.equal(
+      row.fullModelLines.map((line) => line.slice(2)).join(""),
+      row.fullModel
+    );
+    assert.equal(row.fullModel, model);
+  }
+});
+
+test("an empty model expands to unavailable", () => {
+  const row = roleRowView({ role: "theta", model: "" }, 37);
+  assert.equal(row.model, "unavailable");
+  assert.equal(row.fullModel, "unavailable");
+  assert.deepEqual(row.fullModelLines, ["  unavailable"]);
+});
+
+test("fallback agent rows carry key, fullModel, and fullModelLines", () => {
+  const agents = [
+    { agent: "agent-a", model: "test-provider/alpha-model#max" },
+    { agent: "agent-b", model: "" },
+  ];
+  const table = sidebarTable(undefined, agents, 20);
+  assert.equal(table.rows[0].key, "agent-a");
+  assert.equal(table.rows[0].fullModel, "test-provider/alpha-model#max");
+  assert.equal(
+    table.rows[0].fullModelLines.map((line) => line.slice(2)).join(""),
+    "test-provider/alpha-model#max"
+  );
+  for (const line of table.rows[0].fullModelLines) {
+    assert.ok(line.length <= usableWidth(20), line);
+  }
+  assert.equal(table.rows[1].key, "agent-b");
+  assert.equal(table.rows[1].fullModel, "unavailable");
+  assert.deepEqual(table.rows[1].fullModelLines, ["  unavailable"]);
+});

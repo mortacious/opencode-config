@@ -1,0 +1,44 @@
+{
+  "version": 1,
+  "name": "ds_local",
+  "roles": {
+    "default": {
+      "description": "main session: orchestration, judgment, user dialogue",
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash"
+    },
+    "slow": {
+      "description": "hardest reasoning: architecture, novel design, final whole-branch review; top of the escalation ladder",
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash"
+    },
+    "plan": {
+      "description": "ordered implementation or research plans from a settled design",
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash"
+    },
+    "task": {
+      "description": "default worker: implementation, per-task review, research synthesis, experiments",
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash"
+    },
+    "smol": {
+      "description": "fast mechanical work: single-file edits, lint fixes, boilerplate, quick lookups",
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash"
+    },
+    "commit": {
+      "description": "commit and push execution, commit messages",
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash"
+    },
+    "vision": {
+      "description": "image, screenshot, diagram and visual PDF inspection; requires a vision-capable model",
+      "model": "opencode-go/glm-5.3-flash"
+    },
+    "tiny": {
+      "description": "session titles and compaction summaries",
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash"
+    }
+  },
+  "defaultRole": "default",
+  "escalation": [
+    "smol",
+    "task",
+    "slow"
+  ]
+}

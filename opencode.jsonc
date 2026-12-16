@@ -16,6 +16,7 @@
         "allowSubAgents": true
       }
     },
+    "opencode-models-discovery@2.5.0",
     "./plugin-src/fusion-audit",
     "./plugin-src/fusion-bootstrap",
     "./plugin-src/fusion-channel",
@@ -214,6 +215,17 @@
         }
       }
     },
+    "LLM-Gateway": {
+      "package": "aisdk:@ai-sdk/openai-compatible",
+      "name": "LLM-Gateway",
+      "settings": {
+	"baseURL": "http://127.0.0.1:8080/v1",
+        "modelsDiscovery": {
+          "enabled": true,
+          "modelInfoFormat": "llama-swap"
+        }
+      }
+    },
     "Amenable Thor 1": {
       "package": "aisdk:@ai-sdk/openai-compatible",
       "name": "Amenable Thor 1",
@@ -240,6 +252,81 @@
     "openrouter": {
       "body": {
         "provider": { "zdr": true, "data_collection": "deny", "quantizations": ["fp8", "fp16", "bf16", "fp32"] }
+      }
+    },
+    "vllm7": {
+      "name": "vllm7 (cnode7)",
+      "package": "@opencode/ai/providers/openai-compatible",
+      "settings": {
+        "baseURL": "http://127.0.0.1:8081/v1",
+        "apiKey": "pbs2j3g93p3"
+      },
+      "models": {
+        "DeepSeek-V4.1-Flash": {
+          "name": "DeepSeek-V4.1-Flash",
+          "capabilities": {
+            "input": [
+              "text",
+              "image"
+            ],
+            "output": [
+              "text"
+            ]
+          },
+          "limit": {
+            "context": 1048576
+          },
+          "settings": {
+            "temperature": 1,
+            "topP": 0.95
+          },
+          "variants": [
+            {
+              "id": "max",
+              "body": {
+                "chat_template_kwargs": {
+                  "thinking": true,
+                  "reasoning_effort": "max"
+                }
+              }
+            },
+            {
+              "id": "xhigh",
+              "body": {
+                "chat_template_kwargs": {
+                  "thinking": true,
+                  "reasoning_effort": "xhigh"
+                }
+              }
+            },
+            {
+              "id": "high",
+              "body": {
+                "chat_template_kwargs": {
+                  "thinking": true,
+                  "reasoning_effort": "high"
+                }
+              }
+            },
+            {
+              "id": "low",
+              "body": {
+                "chat_template_kwargs": {
+                  "thinking": true,
+                  "reasoning_effort": "low"
+                }
+              }
+            },
+            {
+              "id": "none",
+              "body": {
+                "chat_template_kwargs": {
+                  "thinking": false
+                }
+              }
+            }
+          ]
+        }
       }
     }
   }

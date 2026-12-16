@@ -1,0 +1,53 @@
+{
+  "roles": {
+    "default": {
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash",
+      "description": "main session: orchestration, judgment, user dialogue"
+    },
+    "slow": {
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash",
+      "description": "hardest reasoning: architecture, novel design, final whole-branch review; top of the escalation ladder"
+    },
+    "plan": {
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash",
+      "description": "ordered implementation or research plans from a settled design"
+    },
+    "task": {
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash",
+      "description": "default worker: implementation, per-task review, research synthesis, experiments"
+    },
+    "smol": {
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash",
+      "description": "fast mechanical work: single-file edits, lint fixes, boilerplate, quick lookups"
+    },
+    "commit": {
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash",
+      "description": "commit and push execution, commit messages"
+    },
+    "vision": {
+      "model": "opencode-go/glm-5.3-flash",
+      "description": "image, screenshot, diagram and visual PDF inspection; requires a vision-capable model"
+    },
+    "tiny": {
+      "model": "LLM-Gateway/uni/DeepSeek-V4.1-Flash",
+      "description": "session titles and compaction summaries"
+    }
+  },
+  "agents": {
+    "orchestrator": "default",
+    "sidekick": "task",
+    "analyst": "task",
+    "reviewer": "task",
+    "handoff": "task",
+    "title": "tiny",
+    "compaction": "tiny"
+  },
+  "escalation": [
+    "smol",
+    "task",
+    "slow"
+  ],
+  "tools": {
+    "deny": []
+  }
+}
